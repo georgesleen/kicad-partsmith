@@ -1,8 +1,10 @@
 [project]
 name = "kicad-partsmith"
 version = "0.1.0"
-description = "KiCad library management tooling for LCSC/EasyEDA imports"
+description = "Import LCSC parts into your own KiCad library, with your naming conventions"
 readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
 requires-python = ">=3.13"
 dependencies = [
     "easyeda2kicad>=1.0.1",
