@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from kicad_lib_tools.config import get_config
-from kicad_lib_tools.converter import resolve_converter_command, run_converter
-from kicad_lib_tools.errors import ImportErrorWithExitCode
-from kicad_lib_tools.types import ConverterCommand, LcscId
+from partsmith.config import get_config
+from partsmith.converter import resolve_converter_command, run_converter
+from partsmith.errors import ImportErrorWithExitCode
+from partsmith.types import ConverterCommand, LcscId
 
 
 def test_resolve_converter_command_prefers_explicit_command() -> None:
@@ -30,7 +30,7 @@ def test_run_converter_invokes_upstream_compatible_command(
         calls.append((args, kwargs))
         return subprocess.CompletedProcess(args=[], returncode=0, stdout="ok", stderr="")
 
-    monkeypatch.setattr("kicad_lib_tools.converter.subprocess.run", fake_run)
+    monkeypatch.setattr("partsmith.converter.subprocess.run", fake_run)
 
     output_base = Path("/tmp/stage/generated")
     result = run_converter(
@@ -65,7 +65,7 @@ def test_run_converter_wraps_missing_command(monkeypatch: pytest.MonkeyPatch) ->
     def fake_run(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
         raise FileNotFoundError("missing")
 
-    monkeypatch.setattr("kicad_lib_tools.converter.subprocess.run", fake_run)
+    monkeypatch.setattr("partsmith.converter.subprocess.run", fake_run)
 
     with pytest.raises(ImportErrorWithExitCode, match="converter command not found"):
         run_converter(
@@ -85,7 +85,7 @@ def test_run_converter_reports_nonzero_exit(monkeypatch: pytest.MonkeyPatch) -> 
             stderr="converter exploded",
         )
 
-    monkeypatch.setattr("kicad_lib_tools.converter.subprocess.run", fake_run)
+    monkeypatch.setattr("partsmith.converter.subprocess.run", fake_run)
 
     with pytest.raises(
         ImportErrorWithExitCode,

@@ -7,10 +7,10 @@ from pathlib import Path
 
 import pytest
 
-from kicad_lib_tools import review
-from kicad_lib_tools.errors import ImportErrorWithExitCode
-from kicad_lib_tools.paths import block_depth_delta
-from kicad_lib_tools.review import (
+from partsmith import review
+from partsmith.errors import ImportErrorWithExitCode
+from partsmith.paths import block_depth_delta
+from partsmith.review import (
     FileChange,
     ImportRecord,
     SymbolChange,
@@ -23,8 +23,8 @@ from kicad_lib_tools.review import (
     review_import,
     running_kicad_processes,
 )
-from kicad_lib_tools.symbols import remove_symbol_from_library_text
-from kicad_lib_tools.validation import ValidationReport
+from partsmith.symbols import remove_symbol_from_library_text
+from partsmith.validation import ValidationReport
 from tests.fakes import ScriptedPrompter
 
 

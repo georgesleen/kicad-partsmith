@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from kicad_lib_tools.config import FieldNames, LibraryConfig, _config_from_dict, get_config
+from partsmith.config import FieldNames, LibraryConfig, _config_from_dict, get_config, reset_config
 
 
 def _base(tmp_path: Path, **overrides: str) -> LibraryConfig:
@@ -56,7 +56,7 @@ def test_env_var_names_follow_library_prefix(tmp_path: Path) -> None:
 
 
 def test_loader_rejects_unknown_keys(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match=r"unknown key\(s\) in \[tool.kicad-lib\]: symbols_dir"):
+    with pytest.raises(ValueError, match=r"unknown key\(s\) in \[tool.partsmith\]: symbols_dir"):
         _config_from_dict(tmp_path, {"library_prefix": "GS", "symbols_dir": "lib"})
     with pytest.raises(ValueError, match="unknown key"):
         _config_from_dict(tmp_path, {"library_prefix": "GS", "fields": {"mfr": "Maker"}})
@@ -125,15 +125,17 @@ def test_loader_requires_library_prefix(tmp_path: Path) -> None:
 
 
 def test_get_config_requires_a_config_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    reset_config()
     monkeypatch.chdir(tmp_path)
-    with pytest.raises(ValueError, match="run kicad-lib init"):
+    with pytest.raises(ValueError, match="run partsmith init"):
         get_config()
 
 
 def test_get_config_finds_the_config_file_above_cwd(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (tmp_path / "kicad-lib.toml").write_text('[tool.kicad-lib]\nlibrary_prefix = "ACME"\n')
+    reset_config()
+    (tmp_path / "partsmith.toml").write_text('[tool.partsmith]\nlibrary_prefix = "ACME"\n')
     (tmp_path / "symbols").mkdir()
     monkeypatch.chdir(tmp_path / "symbols")
     assert get_config().repo_root == tmp_path

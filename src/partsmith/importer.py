@@ -980,15 +980,15 @@ def reset_stage_dir(stage_dir: Path) -> None:
 
 def offer_setup_kicad(ui: Prompter | None) -> None:
     if ui is not None:
-        should_run = ui.yes_no("New libraries were created. Run kicad-lib setup now?", default=True)
+        should_run = ui.yes_no("New libraries were created. Run partsmith setup now?", default=True)
         if not should_run:
-            print("Run kicad-lib setup to refresh KiCad library setup.")
+            print("Run partsmith setup to refresh KiCad library setup.")
             return
 
     try:
         register_libraries(get_config(), default_config_dir(KICAD_VERSION))
     except FileNotFoundError as err:
-        raise ImportErrorWithExitCode(f"kicad-lib setup failed: {err}") from err
+        raise ImportErrorWithExitCode(f"partsmith setup failed: {err}") from err
     print(
         "KiCad library setup refreshed. Restart KiCad if new libraries do not appear immediately."
     )

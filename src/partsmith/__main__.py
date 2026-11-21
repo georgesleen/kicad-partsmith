@@ -1,4 +1,4 @@
-"""The ``kicad-lib`` command line."""
+"""The ``partsmith`` command line."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from .passive_creator import run_passive_creator
 
 
 def import_command(argv: list[str]) -> int:
-    """Run ``kicad-lib import`` and return its exit code."""
+    """Run ``partsmith import`` and return its exit code."""
     args = parse_args(argv)
     try:
         run_import(args)
@@ -41,19 +41,19 @@ def usage() -> str:
     """Return the top-level help text."""
     width = max(len(name) for name in COMMANDS)
     lines = [
-        "usage: kicad-lib [command] [args...]",
+        "usage: partsmith [command] [args...]",
         "",
-        "With no command, kicad-lib opens the interactive menu.",
+        "With no command, partsmith opens the interactive menu.",
         "",
         "commands:",
     ]
     lines += [f"  {name:<{width}}  {summary}" for name, (_, summary) in COMMANDS.items()]
-    lines += ["", "Run kicad-lib <command> --help for the options of a command."]
+    lines += ["", "Run partsmith <command> --help for the options of a command."]
     return "\n".join(lines)
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run ``kicad-lib`` with ``argv`` (default ``sys.argv[1:]``) and return its exit code."""
+    """Run ``partsmith`` with ``argv`` (default ``sys.argv[1:]``) and return its exit code."""
     args = sys.argv[1:] if argv is None else argv
     if not args:
         try:
@@ -67,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     command = COMMANDS.get(name)
     if command is None:
-        print(f"kicad-lib: unknown command {name!r}\n\n{usage()}", file=sys.stderr)
+        print(f"partsmith: unknown command {name!r}\n\n{usage()}", file=sys.stderr)
         return 2
     try:
         return command[0](rest)

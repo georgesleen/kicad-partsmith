@@ -5,7 +5,7 @@ import argparse
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        prog="kicad-lib import",
+        prog="partsmith import",
         description="Import a part from easyeda2kicad into this repo's KiCad libraries.",
     )
     parser.add_argument("--lcsc-id", help="LCSC part ID, for example C2040")

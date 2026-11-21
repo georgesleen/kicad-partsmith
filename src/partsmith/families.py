@@ -329,7 +329,7 @@ def family_format(family: str) -> FamilyFormat:
     overrides = get_config().family_formats
     unknown = sorted(set(overrides) - set(FAMILIES))
     if unknown:
-        raise ConfigError(f"kicad-lib.toml: unknown part families: {', '.join(unknown)}")
+        raise ConfigError(f"partsmith.toml: unknown part families: {', '.join(unknown)}")
     return replace(FAMILIES[family].format, **overrides.get(family, {}))
 
 
@@ -343,7 +343,7 @@ def render(family: str, template: str, variables: Variables) -> str:
         return template.format(**variables).strip()
     except KeyError as err:
         raise ConfigError(
-            f"kicad-lib.toml: part family {family} has no variable {err}; "
+            f"partsmith.toml: part family {family} has no variable {err}; "
             f"it has {', '.join(sorted(variables))}"
         ) from err
 

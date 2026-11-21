@@ -183,9 +183,9 @@ def register_libraries(config: LibraryConfig, kicad_config_dir: Path) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run ``kicad-lib setup`` and return its exit code."""
+    """Run ``partsmith setup`` and return its exit code."""
     parser = argparse.ArgumentParser(
-        prog="kicad-lib setup",
+        prog="partsmith setup",
         description=(
             "Register the symbol and footprint libraries in KiCad and set its path variables."
         ),

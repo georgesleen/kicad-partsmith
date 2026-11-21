@@ -6,11 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from kicad_lib_tools.categories import load_category_libraries
-from kicad_lib_tools.cli import parse_args
-from kicad_lib_tools.config import LibraryConfig
-from kicad_lib_tools.errors import ImportErrorWithExitCode
-from kicad_lib_tools.importer import (
+from partsmith.categories import load_category_libraries
+from partsmith.cli import parse_args
+from partsmith.config import LibraryConfig
+from partsmith.errors import ImportErrorWithExitCode
+from partsmith.importer import (
     FootprintLinkChoice,
     ImportPlan,
     StagedArtifacts,
@@ -30,9 +30,9 @@ from kicad_lib_tools.importer import (
     state_bool,
     validate_plan,
 )
-from kicad_lib_tools.kicad_setup import KICAD_VERSION, default_config_dir
-from kicad_lib_tools.lcsc_api import LCSCPart
-from kicad_lib_tools.symbols import PropertyBlock, SymbolBlock
+from partsmith.kicad_setup import KICAD_VERSION, default_config_dir
+from partsmith.lcsc_api import LCSCPart
+from partsmith.symbols import PropertyBlock, SymbolBlock
 from tests.fakes import ScriptedPrompter
 
 
@@ -479,7 +479,7 @@ def test_offer_setup_kicad_skips_setup_when_declined_interactively(
 
     offer_setup_kicad(ui=ScriptedPrompter(["n"]))
 
-    assert "Run kicad-lib setup to refresh KiCad library setup." in capsys.readouterr().out
+    assert "Run partsmith setup to refresh KiCad library setup." in capsys.readouterr().out
     assert not (tmp_path / "home").exists()
 
 

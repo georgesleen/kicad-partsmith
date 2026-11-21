@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from kicad_lib_tools.errors import ImportErrorWithExitCode
-from kicad_lib_tools.importer import FootprintLinkChoice, describe_footprint_link
+from partsmith.errors import ImportErrorWithExitCode
+from partsmith.importer import FootprintLinkChoice, describe_footprint_link
 
 
 def test_generated_reference_uses_imported_footprint() -> None:

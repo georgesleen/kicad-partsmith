@@ -4,13 +4,13 @@ from pathlib import Path
 
 import pytest
 
-from kicad_lib_tools.categories import (
+from partsmith.categories import (
     library_for_categories,
     load_category_libraries,
     record_category_library,
     render_category_libraries,
 )
-from kicad_lib_tools.errors import ImportErrorWithExitCode
+from partsmith.errors import ImportErrorWithExitCode
 
 
 def test_render_and_load_round_trip_quoted_categories(tmp_path: Path) -> None:

@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import pytest
 
-from kicad_lib_tools.errors import ImportErrorWithExitCode
-from kicad_lib_tools.lcsc_api import parse_part
+from partsmith.errors import ImportErrorWithExitCode
+from partsmith.lcsc_api import parse_part
 
 
 def test_parse_part_reads_fields_and_attributes() -> None:

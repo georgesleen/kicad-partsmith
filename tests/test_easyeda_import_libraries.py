@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from kicad_lib_tools.config import LibraryConfig
-from kicad_lib_tools.errors import ImportErrorWithExitCode
-from kicad_lib_tools.libraries import (
+from partsmith.config import LibraryConfig
+from partsmith.errors import ImportErrorWithExitCode
+from partsmith.libraries import (
     create_symbol_library,
     ensure_footprint_library,
     ensure_symbol_library,

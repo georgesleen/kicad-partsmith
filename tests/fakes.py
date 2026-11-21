@@ -1,11 +1,11 @@
-"""Test doubles for the kicad_lib_tools seams."""
+"""Test doubles for the partsmith seams."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
-from kicad_lib_tools.selectors import SelectionOption
+from partsmith.selectors import SelectionOption
 
 
 @dataclass

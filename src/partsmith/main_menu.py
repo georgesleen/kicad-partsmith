@@ -1,4 +1,4 @@
-"""Top-level TUI menu for kicad-lib-tools."""
+"""Top-level TUI menu for kicad-partsmith."""
 
 from __future__ import annotations
 
@@ -29,7 +29,7 @@ def run_main_menu() -> int:
     while True:
         try:
             choice = select_one(
-                title="kicad-lib",
+                title="partsmith",
                 options=_MENU_OPTIONS,
                 max_visible=len(_MENU_OPTIONS),
             )

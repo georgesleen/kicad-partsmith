@@ -34,8 +34,8 @@ def reference_dir() -> Path:
 
 @pytest.fixture
 def repo(tmp_path: Path):
-    """Point the kicad_lib_tools config at an empty repo under ``tmp_path``."""
-    from kicad_lib_tools.config import LibraryConfig, set_config
+    """Point the partsmith config at an empty repo under ``tmp_path``."""
+    from partsmith.config import LibraryConfig, set_config
 
     config = LibraryConfig(repo_root=tmp_path, library_prefix="GS")
     config.symbol_path.mkdir()
@@ -45,10 +45,10 @@ def repo(tmp_path: Path):
 
 
 @pytest.fixture(autouse=True)
-def reset_kicad_lib_config():
-    """Reset the kicad_lib_tools config cache between tests."""
-    from kicad_lib_tools.config import reset_config
+def default_partsmith_config(tmp_path: Path):
+    """Give each test a config rooted at ``tmp_path``, and clear it afterwards."""
+    from partsmith.config import LibraryConfig, reset_config, set_config
 
-    reset_config()
+    set_config(LibraryConfig(repo_root=tmp_path, library_prefix="GS"))
     yield
     reset_config()

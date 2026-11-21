@@ -3,8 +3,8 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
-from kicad_lib_tools import validation
-from kicad_lib_tools.config import FieldNames, LibraryConfig, set_config
+from partsmith import validation
+from partsmith.config import FieldNames, LibraryConfig, set_config
 
 
 def test_missing_spice_configuration_is_warning_only() -> None:

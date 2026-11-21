@@ -355,9 +355,9 @@ def check_files(files: list[Path]) -> ValidationReport:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run ``kicad-lib validate`` and return its exit code."""
+    """Run ``partsmith validate`` and return its exit code."""
     parser = argparse.ArgumentParser(
-        prog="kicad-lib validate",
+        prog="partsmith validate",
         description="Validate KiCad symbol fields against the library conventions.",
     )
     parser.add_argument(

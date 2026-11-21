@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from kicad_lib_tools.selectors import (
+from partsmith.selectors import (
     SelectionOption,
     fuzzy_positions,
     highlight,

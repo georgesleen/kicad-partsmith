@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from kicad_lib_tools.config import _config_from_dict, get_config
-from kicad_lib_tools.scaffold import config_text, create_library, main
+from partsmith.config import _config_from_dict, get_config, reset_config
+from partsmith.scaffold import config_text, create_library, main
 
 
 def test_create_library_makes_a_loadable_library(
@@ -20,6 +20,7 @@ def test_create_library_makes_a_loadable_library(
         assert (root / name).is_dir()
     assert (root / ".gitignore").read_text() == "tmp/\nfp-info-cache\n"
     monkeypatch.chdir(root)
+    reset_config()
     assert get_config().library_prefix == "ACME"
     assert get_config().repo_root == root
 
@@ -39,9 +40,9 @@ def test_create_library_refuses_an_existing_library(tmp_path: Path) -> None:
 def test_main_rejects_an_invalid_prefix(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main([str(tmp_path), "--prefix", "AC_ME"]) == 1
     assert "must be a letter" in capsys.readouterr().err
-    assert not (tmp_path / "kicad-lib.toml").exists()
+    assert not (tmp_path / "partsmith.toml").exists()
 
 
 def test_config_text_round_trips() -> None:
-    raw = tomllib.loads(config_text("ACME"))["tool"]["kicad-lib"]
+    raw = tomllib.loads(config_text("ACME"))["tool"]["partsmith"]
     assert _config_from_dict(Path("/lib"), raw).library_prefix == "ACME"

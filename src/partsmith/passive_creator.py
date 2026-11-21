@@ -272,7 +272,7 @@ def build_passive_plan(
     if not library_path.exists():
         raise ImportErrorWithExitCode(
             f"library {library_name} does not exist — create it with "
-            "'kicad-lib import' to establish a base symbol first",
+            "'partsmith import' to establish a base symbol first",
             exit_code=1,
         )
 
@@ -366,7 +366,7 @@ def apply_passive_plan(plan: PassivePlan, *, overwrite: bool = False) -> None:
 
 def parse_passive_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        prog="kicad-lib passive",
+        prog="partsmith passive",
         description="Add a derived passive symbol to a library using LCSC data.",
     )
     parser.add_argument("lcsc_ids", nargs="*", help="LCSC part ID(s), e.g. C25803")

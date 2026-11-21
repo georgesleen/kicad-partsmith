@@ -4,8 +4,8 @@ from dataclasses import replace
 
 import pytest
 
-from kicad_lib_tools.config import LibraryConfig, set_config
-from kicad_lib_tools.families import (
+from partsmith.config import LibraryConfig, set_config
+from partsmith.families import (
     PartSuggestion,
     compact_units,
     condition_free,
@@ -14,7 +14,7 @@ from kicad_lib_tools.families import (
     name_package,
     suggest_for_part,
 )
-from kicad_lib_tools.lcsc_api import LCSCPart
+from partsmith.lcsc_api import LCSCPart
 
 
 def make_part(category: str, package: str, attributes: dict[str, str], mpn: str = "X") -> LCSCPart:

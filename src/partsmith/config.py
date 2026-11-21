@@ -1,4 +1,4 @@
-"""Configuration for kicad-lib-tools, loaded from kicad-lib.toml."""
+"""Configuration for kicad-partsmith, loaded from partsmith.toml."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from typing import TypedDict
 
 
 class ConfigError(ValueError):
-    """An invalid ``kicad-lib.toml`` setting."""
+    """An invalid ``partsmith.toml`` setting."""
 
 
 @dataclass
@@ -176,11 +176,11 @@ def _default_passive_types(prefix: str) -> dict[str, PassiveTypeConfig]:
     }
 
 
-CONFIG_FILE = "kicad-lib.toml"
+CONFIG_FILE = "partsmith.toml"
 
 
 def _find_repo_root() -> tuple[Path, dict[str, object]]:
-    """Return the nearest directory at or above CWD with a kicad-lib.toml, and its settings.
+    """Return the nearest directory at or above CWD with a partsmith.toml, and its settings.
 
     Raises:
         ConfigError: if no directory up to the filesystem root has one.
@@ -191,9 +191,9 @@ def _find_repo_root() -> tuple[Path, dict[str, object]]:
         if config_file.is_file():
             with open(config_file, "rb") as f:
                 data = tomllib.load(f)
-            return directory, data.get("tool", {}).get("kicad-lib", {})
+            return directory, data.get("tool", {}).get("partsmith", {})
     raise ConfigError(
-        f"no {CONFIG_FILE} in {current} or above; run kicad-lib init to create a library"
+        f"no {CONFIG_FILE} in {current} or above; run partsmith init to create a library"
     )
 
 
@@ -245,7 +245,7 @@ def _get_str(raw: dict[str, object], key: str, default: str) -> str:
     """Extract a string field from a raw TOML dict.
 
     Args:
-        raw: parsed ``[tool.kicad-lib]`` section or one of its tables.
+        raw: parsed ``[tool.partsmith]`` section or one of its tables.
         key: TOML key to look up.
         default: value returned when ``key`` is absent.
 
@@ -256,14 +256,14 @@ def _get_str(raw: dict[str, object], key: str, default: str) -> str:
     if val is None:
         return default
     if not isinstance(val, str):
-        raise ConfigError(f"kicad-lib.toml: {key!r} must be a string, got {type(val).__name__!r}")
+        raise ConfigError(f"partsmith.toml: {key!r} must be a string, got {type(val).__name__!r}")
     return val
 
 
 def _get_table(raw: dict[str, object], key: str) -> dict[str, object] | None:
     val = raw.get(key)
     if val is not None and not isinstance(val, dict):
-        raise ConfigError(f"kicad-lib.toml: {key!r} must be a table")
+        raise ConfigError(f"partsmith.toml: {key!r} must be a table")
     return val
 
 
@@ -275,7 +275,7 @@ def _string_table(raw: dict[str, object], key: str) -> dict[str, str]:
 def _reject_unknown(table: str, raw: dict[str, object], known: set[str]) -> None:
     unknown = sorted(set(raw) - known)
     if unknown:
-        raise ConfigError(f"kicad-lib.toml: unknown key(s) in {table}: {', '.join(unknown)}")
+        raise ConfigError(f"partsmith.toml: unknown key(s) in {table}: {', '.join(unknown)}")
 
 
 def _field_names(raw: dict[str, object] | None) -> FieldNames:
@@ -283,23 +283,23 @@ def _field_names(raw: dict[str, object] | None) -> FieldNames:
         return FieldNames()
     defaults = FieldNames()
     names = {f.name for f in fields(FieldNames)}
-    _reject_unknown("[tool.kicad-lib.fields]", raw, names)
+    _reject_unknown("[tool.partsmith.fields]", raw, names)
     return FieldNames(**{name: _get_str(raw, name, getattr(defaults, name)) for name in names})
 
 
 def _passive_type(category: str, raw: dict[str, object] | None) -> PassiveTypeConfig:
-    table = f"[tool.kicad-lib.passive_types.{category}]"
+    table = f"[tool.partsmith.passive_types.{category}]"
     names = {f.name for f in fields(PassiveTypeConfig)}
     _reject_unknown(table, raw or {}, names)
     values = {name: _get_str(raw or {}, name, "") for name in names}
     missing = sorted(name for name, value in values.items() if not value)
     if missing:
-        raise ConfigError(f"kicad-lib.toml: {table} needs {', '.join(missing)}")
+        raise ConfigError(f"partsmith.toml: {table} needs {', '.join(missing)}")
     return PassiveTypeConfig(**values)
 
 
 def _family_format(family: str, raw: dict[str, object] | None) -> FamilyFormatOverride:
-    table = f"[tool.kicad-lib.families.{family}]"
+    table = f"[tool.partsmith.families.{family}]"
     raw = raw or {}
     _reject_unknown(table, raw, {"name", "value", "description", "reference"})
     override: FamilyFormatOverride = {}
@@ -309,15 +309,15 @@ def _family_format(family: str, raw: dict[str, object] | None) -> FamilyFormatOv
     if "description" in raw:
         parts = raw["description"]
         if not isinstance(parts, list) or not all(isinstance(part, str) for part in parts):
-            raise ConfigError(f"kicad-lib.toml: {table} description must be a list of strings")
+            raise ConfigError(f"partsmith.toml: {table} description must be a list of strings")
         override["description"] = tuple(parts)
     return override
 
 
 def _config_from_dict(repo_root: Path, raw: dict[str, object]) -> LibraryConfig:
-    _reject_unknown("[tool.kicad-lib]", raw, {*_STRING_KEYS, *_TABLE_KEYS})
+    _reject_unknown("[tool.partsmith]", raw, {*_STRING_KEYS, *_TABLE_KEYS})
     if "library_prefix" not in raw:
-        raise ConfigError("kicad-lib.toml: [tool.kicad-lib] needs library_prefix")
+        raise ConfigError("partsmith.toml: [tool.partsmith] needs library_prefix")
     defaults = LibraryConfig(
         repo_root=repo_root, library_prefix=_get_str(raw, "library_prefix", "")
     )

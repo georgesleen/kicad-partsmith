@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from kicad_lib_tools import validation
-from kicad_lib_tools.config import LibraryConfig
+from partsmith import validation
+from partsmith.config import LibraryConfig
 
 
 def test_parse_symbol_file_ignores_unit_suffix_symbols(

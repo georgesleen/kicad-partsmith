@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import pytest
 
-from kicad_lib_tools.errors import ImportErrorWithExitCode
-from kicad_lib_tools.paths import block_depth_delta
-from kicad_lib_tools.symbols import (
+from partsmith.errors import ImportErrorWithExitCode
+from partsmith.paths import block_depth_delta
+from partsmith.symbols import (
     parse_property_block,
     parse_symbol_properties,
     rename_symbol,

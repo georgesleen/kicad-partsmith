@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from kicad_lib_tools import kicad_setup as _setup
-from kicad_lib_tools.config import LibraryConfig
+from partsmith import kicad_setup as _setup
+from partsmith.config import LibraryConfig
 
 # ---------------------------------------------------------------------------
 # library_description

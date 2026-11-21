@@ -4,8 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from kicad_lib_tools.lcsc_api import LCSCPart
-from kicad_lib_tools.passive_creator import (
+from partsmith.lcsc_api import LCSCPart
+from partsmith.passive_creator import (
     build_derived_symbol_block,
     build_description,
     build_symbol_name,
@@ -16,7 +16,7 @@ from kicad_lib_tools.passive_creator import (
     normalize_value,
     run_passive_creator,
 )
-from kicad_lib_tools.symbols import SymbolBlock
+from partsmith.symbols import SymbolBlock
 
 # ---------------------------------------------------------------------------
 # Value normalisation
@@ -74,7 +74,7 @@ def test_determine_library_name() -> None:
 
 
 def test_determine_library_name_rejects_unknown_category() -> None:
-    from kicad_lib_tools.errors import ImportErrorWithExitCode
+    from partsmith.errors import ImportErrorWithExitCode
 
     with pytest.raises(ImportErrorWithExitCode):
         determine_library_name("Inductors", "0603")
