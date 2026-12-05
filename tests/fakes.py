@@ -6,6 +6,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from partsmith.errors import BackNavigation
 from partsmith.selectors import SelectionOption
 
 
@@ -51,8 +52,13 @@ class ScriptedPrompter:
         preview: Callable[[SelectionOption], Sequence[str]] | None = None,
         detail: Callable[[SelectionOption], Sequence[str]] | None = None,
         image_preview: Callable[[SelectionOption], Path | None] | None = None,
+        allow_back: bool = False,
     ) -> SelectionOption:
         answer = self._next(Question("select", title, default_value))
+        if answer == "__back__":
+            if not allow_back:
+                raise AssertionError(f"__back__ used on prompt without allow_back: {title!r}")
+            raise BackNavigation()
         value = default_value if answer is None else answer
         for option in options:
             if option.value == value:

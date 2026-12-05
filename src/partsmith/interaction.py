@@ -54,6 +54,7 @@ class Prompter(Protocol):
         preview: Callable[[SelectionOption], Sequence[str]] | None = None,
         detail: Callable[[SelectionOption], Sequence[str]] | None = None,
         image_preview: Callable[[SelectionOption], Path | None] | None = None,
+        allow_back: bool = False,
     ) -> SelectionOption: ...
 
 
@@ -75,6 +76,7 @@ class TerminalPrompter:
         preview: Callable[[SelectionOption], Sequence[str]] | None = None,
         detail: Callable[[SelectionOption], Sequence[str]] | None = None,
         image_preview: Callable[[SelectionOption], Path | None] | None = None,
+        allow_back: bool = False,
     ) -> SelectionOption:
         return select_one(
             title=title,
@@ -83,4 +85,5 @@ class TerminalPrompter:
             preview=preview,
             detail=detail,
             image_preview=image_preview,
+            allow_back=allow_back,
         )

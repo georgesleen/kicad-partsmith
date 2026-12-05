@@ -12,7 +12,7 @@ from typing import Literal, cast, get_args
 from .categories import library_for_categories, load_category_libraries, record_category_library
 from .config import get_config
 from .converter import Converter, resolve_converter_command, run_converter
-from .errors import ImportErrorWithExitCode
+from .errors import BackNavigation, ImportErrorWithExitCode
 from .families import suggest_for_part
 from .footprints import (
     copy_file,
@@ -989,50 +989,75 @@ def resolve_symbol_source_choice(
     category_library: str | None = None,
     get_stock_paths: Callable[[], StockPaths] = discover_stock_paths,
 ) -> SymbolSourceChoice:
-    mode = resolve_symbol_mode(args=args, state=state, ui=ui)
-    if mode == "existing":
-        library = resolve_existing_symbol_library(
-            provided=getattr(args, "existing_symbol_lib", None),
-            default=first_existing(
+    while True:
+        mode = resolve_symbol_mode(args=args, state=state, ui=ui)
+        if mode == "existing":
+            default_lib = first_existing(
                 [
                     category_library,
                     get_state_str(state, "last_existing_symbol_lib"),
                     get_state_str(state, "last_symbol_lib"),
                 ],
                 list_symbol_libraries(),
-            ),
-            ui=ui,
-        )
-        symbol_name = resolve_existing_symbol_name(
-            library=library,
-            provided=getattr(args, "existing_symbol", None),
-            ui=ui,
-        )
-        return SymbolSourceChoice(
-            mode="existing",
-            existing_library=library,
-            existing_symbol=symbol_name,
-        )
-    if mode == "stock":
-        paths = get_stock_paths()
-        library = resolve_stock_symbol_library(
-            provided=getattr(args, "stock_symbol_lib", None),
-            default=get_state_str(state, "last_stock_symbol_lib"),
-            paths=paths,
-            ui=ui,
-        )
-        symbol_name = resolve_stock_symbol_name(
-            library=library,
-            provided=getattr(args, "stock_symbol", None),
-            paths=paths,
-            ui=ui,
-        )
-        return SymbolSourceChoice(
-            mode="stock",
-            stock_library=library,
-            stock_symbol=symbol_name,
-        )
-    return SymbolSourceChoice(mode=mode)
+            )
+            while True:
+                try:
+                    library = resolve_existing_symbol_library(
+                        provided=getattr(args, "existing_symbol_lib", None),
+                        default=default_lib,
+                        ui=ui,
+                        allow_back=True,
+                    )
+                except BackNavigation:
+                    break
+                default_lib = library
+                try:
+                    symbol_name = resolve_existing_symbol_name(
+                        library=library,
+                        provided=getattr(args, "existing_symbol", None),
+                        ui=ui,
+                        allow_back=True,
+                    )
+                except BackNavigation:
+                    continue
+                return SymbolSourceChoice(
+                    mode="existing",
+                    existing_library=library,
+                    existing_symbol=symbol_name,
+                )
+            continue
+        if mode == "stock":
+            paths = get_stock_paths()
+            default_lib = get_state_str(state, "last_stock_symbol_lib")
+            while True:
+                try:
+                    library = resolve_stock_symbol_library(
+                        provided=getattr(args, "stock_symbol_lib", None),
+                        default=default_lib,
+                        paths=paths,
+                        ui=ui,
+                        allow_back=True,
+                    )
+                except BackNavigation:
+                    break
+                default_lib = library
+                try:
+                    symbol_name = resolve_stock_symbol_name(
+                        library=library,
+                        provided=getattr(args, "stock_symbol", None),
+                        paths=paths,
+                        ui=ui,
+                        allow_back=True,
+                    )
+                except BackNavigation:
+                    continue
+                return SymbolSourceChoice(
+                    mode="stock",
+                    stock_library=library,
+                    stock_symbol=symbol_name,
+                )
+            continue
+        return SymbolSourceChoice(mode=mode)
 
 
 def resolve_existing_symbol_library(
@@ -1040,6 +1065,7 @@ def resolve_existing_symbol_library(
     provided: str | None,
     default: str | None,
     ui: Prompter | None,
+    allow_back: bool = False,
 ) -> str:
     if provided:
         return normalize_library_name(provided)
@@ -1054,6 +1080,7 @@ def resolve_existing_symbol_library(
         options=options_from_values(available),
         default_value=default if default in available else None,
         preview=lambda option: list_library_symbols(option.value),
+        allow_back=allow_back,
     ).value
 
 
@@ -1066,6 +1093,7 @@ def resolve_existing_symbol_name(
     library: str,
     provided: str | None,
     ui: Prompter | None,
+    allow_back: bool = False,
 ) -> str:
     available = list_library_symbols(library)
     if provided:
@@ -1088,6 +1116,7 @@ def resolve_existing_symbol_name(
         options=options_from_values(available),
         detail=lambda option: symbol_preview_lines(lib_path, option.value),
         image_preview=lambda option: render_symbol_png(lib_path, option.value, cache_dir),
+        allow_back=allow_back,
     ).value
 
 
@@ -1157,6 +1186,7 @@ def resolve_stock_symbol_library(
     default: str | None,
     paths: StockPaths,
     ui: Prompter | None,
+    allow_back: bool = False,
 ) -> str:
     available = list_stock_symbol_libraries(paths)
     if provided:
@@ -1172,6 +1202,7 @@ def resolve_stock_symbol_library(
         title="Select KiCad stock symbol library",
         options=options_from_values(available),
         default_value=default if default in available else None,
+        allow_back=allow_back,
     ).value
 
 
@@ -1181,6 +1212,7 @@ def resolve_stock_symbol_name(
     provided: str | None,
     paths: StockPaths,
     ui: Prompter | None,
+    allow_back: bool = False,
 ) -> str:
     available = list_stock_symbols(library, paths)
     if provided:
@@ -1202,6 +1234,7 @@ def resolve_stock_symbol_name(
         options=options_from_values(available),
         detail=lambda option: symbol_preview_lines(lib_path, option.value),
         image_preview=lambda option: render_symbol_png(lib_path, option.value, cache_dir),
+        allow_back=allow_back,
     ).value
 
 
@@ -1215,55 +1248,80 @@ def resolve_footprint_link_choice(
     get_stock_paths: Callable[[], StockPaths] = discover_stock_paths,
     stock_footprint_hint: tuple[str, str] | None = None,
 ) -> FootprintLinkChoice:
-    mode = resolve_footprint_mode(args=args, state=state, ui=ui, import_symbol=import_symbol)
-    if mode == "existing":
-        library = resolve_existing_footprint_library(
-            provided=args.existing_footprint_lib,
-            default=first_existing(
+    while True:
+        mode = resolve_footprint_mode(args=args, state=state, ui=ui, import_symbol=import_symbol)
+        if mode == "existing":
+            default_lib = first_existing(
                 [symbol_library, get_state_str(state, "last_existing_footprint_lib")],
                 list_footprint_libraries(),
-            ),
-            ui=ui,
-        )
-        footprint = resolve_existing_footprint_name(
-            library=library,
-            provided=args.existing_footprint,
-            default=get_state_str(state, "last_existing_footprint_name"),
-            ui=ui,
-        )
-        return FootprintLinkChoice(
-            mode=mode,
-            existing_library=library,
-            existing_footprint=footprint,
-        )
-    if mode == "stock":
-        paths = get_stock_paths()
-        hint_lib = stock_footprint_hint[0] if stock_footprint_hint else None
-        hint_fp = stock_footprint_hint[1] if stock_footprint_hint else None
-        library = resolve_stock_footprint_library(
-            provided=getattr(args, "stock_footprint_lib", None),
-            default=hint_lib or get_state_str(state, "last_stock_footprint_lib"),
-            paths=paths,
-            ui=ui,
-        )
-        default_fp = (
-            hint_fp
-            if hint_lib == library and hint_fp
-            else get_state_str(state, "last_stock_footprint_name")
-        )
-        footprint = resolve_stock_footprint_name(
-            library=library,
-            provided=getattr(args, "stock_footprint", None),
-            default=default_fp,
-            paths=paths,
-            ui=ui,
-        )
-        return FootprintLinkChoice(
-            mode=mode,
-            stock_library=library,
-            stock_footprint=footprint,
-        )
-    return FootprintLinkChoice(mode=mode)
+            )
+            while True:
+                try:
+                    library = resolve_existing_footprint_library(
+                        provided=args.existing_footprint_lib,
+                        default=default_lib,
+                        ui=ui,
+                        allow_back=True,
+                    )
+                except BackNavigation:
+                    break
+                default_lib = library
+                try:
+                    footprint = resolve_existing_footprint_name(
+                        library=library,
+                        provided=args.existing_footprint,
+                        default=get_state_str(state, "last_existing_footprint_name"),
+                        ui=ui,
+                        allow_back=True,
+                    )
+                except BackNavigation:
+                    continue
+                return FootprintLinkChoice(
+                    mode=mode,
+                    existing_library=library,
+                    existing_footprint=footprint,
+                )
+            continue
+        if mode == "stock":
+            paths = get_stock_paths()
+            hint_lib = stock_footprint_hint[0] if stock_footprint_hint else None
+            hint_fp = stock_footprint_hint[1] if stock_footprint_hint else None
+            default_lib = hint_lib or get_state_str(state, "last_stock_footprint_lib")
+            while True:
+                try:
+                    library = resolve_stock_footprint_library(
+                        provided=getattr(args, "stock_footprint_lib", None),
+                        default=default_lib,
+                        paths=paths,
+                        ui=ui,
+                        allow_back=True,
+                    )
+                except BackNavigation:
+                    break
+                default_lib = library
+                default_fp = (
+                    hint_fp
+                    if hint_lib == library and hint_fp
+                    else get_state_str(state, "last_stock_footprint_name")
+                )
+                try:
+                    footprint = resolve_stock_footprint_name(
+                        library=library,
+                        provided=getattr(args, "stock_footprint", None),
+                        default=default_fp,
+                        paths=paths,
+                        ui=ui,
+                        allow_back=True,
+                    )
+                except BackNavigation:
+                    continue
+                return FootprintLinkChoice(
+                    mode=mode,
+                    stock_library=library,
+                    stock_footprint=footprint,
+                )
+            continue
+        return FootprintLinkChoice(mode=mode)
 
 
 def resolve_stock_footprint_library(
@@ -1272,6 +1330,7 @@ def resolve_stock_footprint_library(
     default: str | None,
     paths: StockPaths,
     ui: Prompter | None,
+    allow_back: bool = False,
 ) -> str:
     available = list_stock_footprint_libraries(paths)
     if provided:
@@ -1289,6 +1348,7 @@ def resolve_stock_footprint_library(
         title="Select KiCad stock footprint library",
         options=options_from_values(available),
         default_value=default if default in available else None,
+        allow_back=allow_back,
     ).value
 
 
@@ -1299,6 +1359,7 @@ def resolve_stock_footprint_name(
     default: str | None,
     paths: StockPaths,
     ui: Prompter | None,
+    allow_back: bool = False,
 ) -> str:
     available = list_stock_footprints(library, paths)
     if provided:
@@ -1321,6 +1382,7 @@ def resolve_stock_footprint_name(
         default_value=default if default in available else None,
         detail=lambda option: footprint_preview_lines(fp_dir / f"{option.value}.kicad_mod"),
         image_preview=lambda option: render_footprint_png(fp_dir, option.value, cache_dir),
+        allow_back=allow_back,
     ).value
 
 
@@ -1384,7 +1446,11 @@ def first_existing(candidates: list[str | None], existing: list[str]) -> str | N
 
 
 def resolve_existing_footprint_library(
-    *, provided: str | None, default: str | None, ui: Prompter | None
+    *,
+    provided: str | None,
+    default: str | None,
+    ui: Prompter | None,
+    allow_back: bool = False,
 ) -> str:
     if provided:
         return normalize_library_name(provided)
@@ -1399,6 +1465,7 @@ def resolve_existing_footprint_library(
         options=options,
         default_value=default,
         preview=lambda option: list_library_footprints(option.value),
+        allow_back=allow_back,
     ).value
 
 
@@ -1408,6 +1475,7 @@ def resolve_existing_footprint_name(
     provided: str | None,
     default: str | None,
     ui: Prompter | None,
+    allow_back: bool = False,
 ) -> str:
     existing_footprints = list_library_footprints(library)
     if provided:
@@ -1431,6 +1499,7 @@ def resolve_existing_footprint_name(
         default_value=default if default in existing_footprints else None,
         detail=lambda option: footprint_preview_lines(fp_dir / f"{option.value}.kicad_mod"),
         image_preview=lambda option: render_footprint_png(fp_dir, option.value, cache_dir),
+        allow_back=allow_back,
     ).value
 
 

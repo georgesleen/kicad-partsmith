@@ -158,16 +158,16 @@ def _svg_to_png(svg_path: Path, png_path: Path, *, background: str) -> Path | No
                 "-background",
                 background,
                 "-density",
-                "150",
+                "400",
                 str(svg_path),
                 "-trim",
                 "+repage",
                 "-bordercolor",
                 background,
                 "-border",
-                "12",
+                "16",
                 "-resize",
-                "600x400>",
+                "720x480>",
                 str(png_path),
             ],
             stdout=subprocess.DEVNULL,
@@ -182,7 +182,7 @@ def _svg_to_png(svg_path: Path, png_path: Path, *, background: str) -> Path | No
 
 def render_symbol_png(lib_path: Path, symbol_name: str, cache_dir: Path) -> Path | None:
     """Render a symbol from ``lib_path`` to a cached PNG via ``kicad-cli`` and ``magick``."""
-    key = _cache_key("sym", lib_path, symbol_name)
+    key = _cache_key("sym2", lib_path, symbol_name)
     png_path = cache_dir / f"{key}.png"
     if png_path.is_file():
         return png_path
@@ -219,7 +219,7 @@ def render_symbol_png(lib_path: Path, symbol_name: str, cache_dir: Path) -> Path
 
 def render_footprint_png(fp_dir: Path, footprint_name: str, cache_dir: Path) -> Path | None:
     """Render a footprint from ``fp_dir`` to a cached PNG via ``kicad-cli`` and ``magick``."""
-    key = _cache_key("fp", fp_dir, footprint_name)
+    key = _cache_key("fp2", fp_dir, footprint_name)
     png_path = cache_dir / f"{key}.png"
     if png_path.is_file():
         return png_path
@@ -263,19 +263,23 @@ def kitty_display_sequence(
     png_bytes: bytes,
     *,
     image_id: int,
-    cols: int,
     rows: int,
+    cols: int | None = None,
 ) -> str:
-    """Return the chunked Kitty Graphics Protocol escape sequence to display a PNG."""
+    """Return the chunked Kitty Graphics Protocol escape sequence to display a PNG.
+
+    Omitting ``cols`` lets Kitty preserve the image's native aspect ratio at ``rows`` height.
+    """
     encoded = base64.b64encode(png_bytes).decode("ascii")
     chunks = [
         encoded[i : i + _KITTY_CHUNK_SIZE] for i in range(0, len(encoded), _KITTY_CHUNK_SIZE)
     ] or [""]
+    size_part = f"c={cols},r={rows}" if cols is not None else f"r={rows}"
     parts: list[str] = []
     for index, chunk in enumerate(chunks):
         more = 1 if index < len(chunks) - 1 else 0
         if index == 0:
-            header = f"a=T,f=100,t=d,i={image_id},c={cols},r={rows},C=1,q=2,m={more}"
+            header = f"a=T,f=100,t=d,i={image_id},{size_part},C=1,q=2,m={more}"
         else:
             header = f"m={more}"
         parts.append(f"\x1b_G{header};{chunk}\x1b\\")

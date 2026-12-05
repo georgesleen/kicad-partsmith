@@ -638,3 +638,46 @@ def test_custom_symbol_name_becomes_default_value_and_cleans_description_spaces(
     assert plan.symbol_name == "Custom_Widget"
     assert plan.value == "Custom_Widget"
     assert plan.description == "Special Widget Module"
+
+
+def test_escape_navigates_back_through_stock_pickers(repo: LibraryConfig, tmp_path: Path) -> None:
+    paths = make_stock_tree(tmp_path)
+    (repo.symbol_path / "GS_Connectors.kicad_sym").write_text(
+        '(kicad_symbol_lib\n\t(version 20241209)\n\t(generator "kicad_symbol_editor")\n)\n',
+        encoding="utf-8",
+    )
+    # 1. Symbol -> stock
+    # 2. Stock symbol lib -> Regulator_Linear
+    # 3. Stock symbol -> __back__ (back to stock symbol lib!)
+    # 4. Stock symbol lib -> Connector
+    # 5. Stock symbol -> USB_C_Receptacle_USB2.0_16P
+    # 6. Target symbol lib -> GS_Connectors
+    # 7. Footprint -> stock
+    # 8. Stock fp lib -> __back__ (back to Footprint mode!)
+    # 9. Footprint -> none
+    ui = ScriptedPrompter(
+        [
+            "stock",
+            "Regulator_Linear",
+            "__back__",
+            "Connector",
+            "USB_C_Receptacle_USB2.0_16P",
+            "GS_Connectors",
+            "stock",
+            "__back__",
+            "none",
+        ]
+    )
+    plan = build_initial_plan(
+        parse_args(["--lcsc-id", "C165948"]),
+        state={},
+        ui=ui,
+        lookup=lambda _lcsc_id: USB_C_PART,
+        stock_paths=paths,
+    )
+    assert plan.symbol_source == SymbolSourceChoice(
+        mode="stock",
+        stock_library="Connector",
+        stock_symbol="USB_C_Receptacle_USB2.0_16P",
+    )
+    assert plan.footprint_link == FootprintLinkChoice(mode="none")

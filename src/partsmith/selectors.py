@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .errors import ImportErrorWithExitCode
+from .errors import BackNavigation, ImportErrorWithExitCode
 from .preview import kitty_delete_sequence, kitty_display_sequence, kitty_graphics_supported
 
 # prompt_toolkit is a runtime dep that may be absent; pre-annotate as Any so
@@ -78,7 +78,6 @@ def preview_lines(lines: Sequence[str], height: int) -> list[str]:
 
 _IMAGE_PREVIEW_ID = 4242
 _IMAGE_PREVIEW_ROWS = 12
-_IMAGE_PREVIEW_COLS = 52
 _IMAGE_DEBOUNCE_SECONDS = 0.18
 
 
@@ -91,6 +90,7 @@ def select_one(
     preview: Callable[[SelectionOption], Sequence[str]] | None = None,
     detail: Callable[[SelectionOption], Sequence[str]] | None = None,
     image_preview: Callable[[SelectionOption], Path | None] | None = None,
+    allow_back: bool = False,
 ) -> SelectionOption:
     """Show a fuzzy-filtered menu and return the option the user picks.
 
@@ -208,10 +208,15 @@ def select_one(
         return fragments
 
     def render_title() -> list[tuple[str, str]]:
+        hint = (
+            "Type to filter, arrows to move, Enter to confirm, Esc to go back"
+            if allow_back
+            else "Type to filter, arrows to move, Enter to confirm"
+        )
         return [
             ("bold", title),
             ("", "\n"),
-            ("class:meta", "Type to filter, arrows to move, Enter to confirm"),
+            ("class:meta", hint),
             ("", "\n\n"),
         ]
 
@@ -245,7 +250,6 @@ def select_one(
             + kitty_display_sequence(
                 png_bytes,
                 image_id=_IMAGE_PREVIEW_ID,
-                cols=_IMAGE_PREVIEW_COLS,
                 rows=_IMAGE_PREVIEW_ROWS,
             )
             + "\x1b[u"
@@ -307,9 +311,15 @@ def select_one(
             schedule_image_preview()
 
     @kb.add("c-c")
-    @kb.add("escape")
     def _abort(event: Any) -> None:  # pragma: no cover - TTY interaction
-        raise KeyboardInterrupt
+        event.app.exit(exception=KeyboardInterrupt())
+
+    @kb.add("escape")
+    def _back(event: Any) -> None:  # pragma: no cover - TTY interaction
+        if allow_back:
+            event.app.exit(exception=BackNavigation())
+        else:
+            event.app.exit(exception=KeyboardInterrupt())
 
     @kb.add("enter", filter=Condition(lambda: True))
     def _accept(event: Any) -> None:  # pragma: no cover - TTY interaction
@@ -354,6 +364,7 @@ def select_one(
                                     Window(
                                         FormattedTextControl(render_preview),
                                         height=Dimension(preferred=max_visible + 1),
+                                        wrap_lines=True,
                                     ),
                                 ]
                                 if has_side_pane
