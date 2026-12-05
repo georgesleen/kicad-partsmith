@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import subprocess
 import uuid
 from dataclasses import dataclass
@@ -20,6 +21,10 @@ from .validation import check_files
 
 KICAD_PROCESS_NAMES = frozenset({"kicad", "eeschema", "pcbnew"})
 REVIEW_SCHEMATIC_NAME = "review"
+_FOOTPRINT_HEADER_RE = re.compile(r'^\((?:footprint|module)\s+(?:"[^"]*"|\S+)')
+_FOOTPRINT_FILE_META_PREFIX_RE = re.compile(
+    r"^(?:\s*\((?:version|generator|generator_version)\s+[^)]*\))*"
+)
 
 
 @dataclass(frozen=True)
@@ -124,6 +129,80 @@ def write_review_schematic(review_dir: Path, library: str, symbol: SymbolBlock) 
     return schematic
 
 
+def render_review_board(library: str, footprint_name: str, footprint_text: str) -> str:
+    """Return a scratch PCB that places one instance of a library footprint."""
+    stripped = footprint_text.strip()
+    match = _FOOTPRINT_HEADER_RE.match(stripped)
+    if match is None:
+        raise ImportErrorWithExitCode(
+            f"failed to parse footprint {footprint_name} for review", exit_code=3
+        )
+    rest = _FOOTPRINT_FILE_META_PREFIX_RE.sub("", stripped[match.end() :], count=1)
+    lib_id = f"{escape_kicad_string(library)}:{escape_kicad_string(footprint_name)}"
+    placed = f'\t(footprint "{lib_id}"\n\t\t(at 100 100)\n\t\t(uuid "{uuid.uuid4()}"){rest}'
+    return f"""(kicad_pcb
+\t(version 20260206)
+\t(generator "pcbnew")
+\t(generator_version "10.0")
+\t(general
+\t\t(thickness 1.6)
+\t)
+\t(paper "A4")
+\t(layers
+\t\t(0 "F.Cu" signal)
+\t\t(2 "B.Cu" signal)
+\t\t(9 "F.Adhes" user "F.Adhesive")
+\t\t(11 "B.Adhes" user "B.Adhesive")
+\t\t(13 "F.Paste" user)
+\t\t(15 "B.Paste" user)
+\t\t(5 "F.SilkS" user "F.Silkscreen")
+\t\t(7 "B.SilkS" user "B.Silkscreen")
+\t\t(1 "F.Mask" user)
+\t\t(3 "B.Mask" user)
+\t\t(17 "Dwgs.User" user "User.Drawings")
+\t\t(19 "Cmts.User" user "User.Comments")
+\t\t(21 "Eco1.User" user "User.Eco1")
+\t\t(23 "Eco2.User" user "User.Eco2")
+\t\t(25 "Edge.Cuts" user)
+\t\t(27 "Margin" user)
+\t\t(31 "F.CrtYd" user "F.Courtyard")
+\t\t(29 "B.CrtYd" user "B.Courtyard")
+\t\t(35 "F.Fab" user)
+\t\t(33 "B.Fab" user)
+\t)
+\t(setup
+\t\t(pad_to_mask_clearance 0)
+\t)
+\t(net 0 "")
+{placed}
+)
+"""
+
+
+def write_review_board(review_dir: Path, footprint: Path) -> Path:
+    """Write the review PCB, project file, and project fp-lib-table, and return the PCB path."""
+    review_dir.mkdir(parents=True, exist_ok=True)
+    (review_dir / f"{REVIEW_SCHEMATIC_NAME}.kicad_pro").write_text("{}\n", encoding="utf-8")
+    library_dir = footprint.parent.resolve()
+    library_name = library_dir.stem
+    fp_table = (
+        "(fp_lib_table\n"
+        "  (version 7)\n"
+        f'  (lib (name "{escape_kicad_string(library_name)}")'
+        '(type "KiCad")'
+        f'(uri "{escape_kicad_string(str(library_dir))}")'
+        '(options "")(descr ""))\n'
+        ")\n"
+    )
+    (review_dir / "fp-lib-table").write_text(fp_table, encoding="utf-8")
+    board = review_dir / f"{REVIEW_SCHEMATIC_NAME}.kicad_pcb"
+    board.write_text(
+        render_review_board(library_name, footprint.stem, footprint.read_text(encoding="utf-8")),
+        encoding="utf-8",
+    )
+    return board
+
+
 def running_kicad_processes(proc_root: Path = Path("/proc")) -> list[str]:
     """Return the names of running KiCad GUI processes, or an empty list without procfs."""
     names: list[str] = []
@@ -137,13 +216,13 @@ def running_kicad_processes(proc_root: Path = Path("/proc")) -> list[str]:
     return sorted(names)
 
 
-def editor_commands(schematic: Path | None, footprint: Path | None) -> list[list[str]]:
-    """Return the commands that open the review schematic and the footprint editor."""
+def editor_commands(schematic: Path | None, board: Path | None) -> list[list[str]]:
+    """Return the commands that open the review schematic and the review PCB."""
     commands: list[list[str]] = []
     if schematic is not None:
         commands.append(["eeschema", str(schematic.resolve())])
-    if footprint is not None:
-        commands.append(["kicad", "--frame", "fpedit", str(footprint.resolve())])
+    if board is not None:
+        commands.append(["pcbnew", str(board.resolve())])
     return commands
 
 
@@ -242,14 +321,16 @@ def review_import(record: ImportRecord, review_dir: Path, ui: Prompter) -> bool:
             "Review: click the symbol in the schematic and press Ctrl+Shift+E to edit it."
             " The review schematic itself is scratch; save or discard it."
         )
-    footprint = record.footprint.path if record.footprint is not None else None
-    if footprint is not None:
+    board = None
+    if record.footprint is not None:
+        board = write_review_board(review_dir, record.footprint.path)
         print(
-            "Review: the footprint opens detached from its library;"
-            f" to keep edits, save it over {display_path(footprint)}."
+            "Review: click the footprint in the PCB editor and press Ctrl+Shift+E to edit it"
+            " in its library (Ctrl+S saves directly). The review board itself is scratch; save"
+            " or discard it."
         )
     print("Close all review windows to continue.")
-    open_editors(editor_commands(schematic, footprint))
+    open_editors(editor_commands(schematic, board))
 
     valid = True
     if record.symbol is not None:

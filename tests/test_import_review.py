@@ -18,10 +18,12 @@ from partsmith.review import (
     find_symbol,
     record_file,
     record_symbol,
+    render_review_board,
     render_review_schematic,
     revert_import,
     review_import,
     running_kicad_processes,
+    write_review_board,
 )
 from partsmith.symbols import remove_symbol_from_library_text
 from partsmith.validation import ValidationReport
@@ -175,6 +177,95 @@ def test_render_review_schematic_loads_in_kicad(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def footprint_text(name: str) -> str:
+    return (
+        f'(footprint "{name}"\n'
+        "\t(version 20260206)\n"
+        '\t(generator "pcbnew")\n'
+        '\t(generator_version "10.0")\n'
+        '\t(layer "F.Cu")\n'
+        '\t(property "Reference" "REF**" (at 0 -1.5 0) (layer "F.SilkS")'
+        " (effects (font (size 1 1) (thickness 0.15))))\n"
+        f'\t(property "Value" "{name}" (at 0 1.5 0) (layer "F.Fab")'
+        " (effects (font (size 1 1) (thickness 0.15))))\n"
+        '\t(pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu" "F.Paste" "F.Mask"))\n'
+        ")\n"
+    )
+
+
+def test_render_review_board_places_library_footprint() -> None:
+    board = render_review_board("GS_Connectors", "XT60", footprint_text("XT60"))
+
+    assert sum(block_depth_delta(line) for line in board.splitlines()) == 0
+    assert '(footprint "GS_Connectors:XT60"' in board
+    assert board.count("(version ") == 1
+    assert board.count("(generator ") == 1
+
+
+def test_render_review_board_accepts_legacy_module() -> None:
+    legacy = (
+        "(module easyeda2kicad:TEST_FP (layer F.Cu) (tedit 5DC5F6A4)\n"
+        "  (pad 1 smd rect (at 0 0) (size 1 1) (layers F.Cu F.Paste F.Mask))\n"
+        ")\n"
+    )
+    board = render_review_board("GS_Test", "TEST_FP", legacy)
+
+    assert sum(block_depth_delta(line) for line in board.splitlines()) == 0
+    assert '(footprint "GS_Test:TEST_FP"' in board
+
+
+def test_render_review_board_rejects_unparseable_footprint() -> None:
+    with pytest.raises(ImportErrorWithExitCode):
+        render_review_board("GS_Test", "BAD", "not a footprint")
+
+
+def test_write_review_board_writes_project_fp_lib_table(tmp_path: Path) -> None:
+    pretty_dir = tmp_path / "footprints" / "GS_Connectors.pretty"
+    pretty_dir.mkdir(parents=True)
+    fp_path = pretty_dir / "XT60.kicad_mod"
+    fp_path.write_text(footprint_text("XT60"), encoding="utf-8")
+
+    review_dir = tmp_path / "review"
+    board = write_review_board(review_dir, fp_path)
+
+    assert board == review_dir / "review.kicad_pcb"
+    assert (review_dir / "review.kicad_pro").is_file()
+    fp_table = (review_dir / "fp-lib-table").read_text(encoding="utf-8")
+    assert '(name "GS_Connectors")' in fp_table
+    assert f'(uri "{pretty_dir.resolve()}")' in fp_table
+
+
+@pytest.mark.skipif(shutil.which("kicad-cli") is None, reason="kicad-cli not installed")
+def test_render_review_board_loads_in_kicad(tmp_path: Path) -> None:
+    pretty_dir = tmp_path / "GS_Connectors.pretty"
+    pretty_dir.mkdir()
+    fp_path = pretty_dir / "XT60.kicad_mod"
+    fp_path.write_text(footprint_text("XT60"), encoding="utf-8")
+    board = write_review_board(tmp_path / "review", fp_path)
+
+    svg = tmp_path / "out.svg"
+    result = subprocess.run(
+        [
+            "kicad-cli",
+            "pcb",
+            "export",
+            "svg",
+            "--mode-single",
+            "-l",
+            "F.Cu,F.SilkS,F.Fab",
+            "-o",
+            str(svg),
+            str(board),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert svg.is_file()
+
+
 def test_running_kicad_processes_reads_procfs(tmp_path: Path) -> None:
     for pid, name in {"1": "eeschema", "2": "bash", "3": "kicad", "x": "pcbnew"}.items():
         (tmp_path / pid).mkdir()
@@ -183,13 +274,13 @@ def test_running_kicad_processes_reads_procfs(tmp_path: Path) -> None:
     assert running_kicad_processes(tmp_path) == ["eeschema", "kicad"]
 
 
-def test_editor_commands_open_schematic_and_footprint(tmp_path: Path) -> None:
+def test_editor_commands_open_schematic_and_board(tmp_path: Path) -> None:
     schematic = tmp_path / "review.kicad_sch"
-    footprint = tmp_path / "Part.kicad_mod"
+    board = tmp_path / "review.kicad_pcb"
 
-    assert editor_commands(schematic, footprint) == [
+    assert editor_commands(schematic, board) == [
         ["eeschema", str(schematic)],
-        ["kicad", "--frame", "fpedit", str(footprint)],
+        ["pcbnew", str(board)],
     ]
     assert editor_commands(None, None) == []
 
@@ -244,3 +335,25 @@ def test_review_import_reverts_when_declined_and_defaults_to_no_on_invalid(
     assert review_import(make_record(review_env.library), tmp_path / "review", ui) is False
     assert [question.default for question in ui.questions] == [False]
     assert find_symbol(review_env.library.read_text(encoding="utf-8"), "NEW") is None
+
+
+def test_review_import_opens_review_board_for_footprint(
+    review_env: ReviewEnv, tmp_path: Path
+) -> None:
+    pretty_dir = tmp_path / "GS_Connectors.pretty"
+    pretty_dir.mkdir()
+    fp_path = pretty_dir / "XT60.kicad_mod"
+    fp_path.write_text(footprint_text("XT60"), encoding="utf-8")
+    record = ImportRecord(
+        symbol=SymbolChange(library=review_env.library, name="NEW", previous_block=None),
+        footprint=FileChange(path=fp_path, previous=None),
+        models=(),
+    )
+
+    ui = ScriptedPrompter([""])
+    assert review_import(record, tmp_path / "review", ui) is True
+    assert review_env.commands == [
+        ["eeschema", str(tmp_path / "review" / "review.kicad_sch")],
+        ["pcbnew", str(tmp_path / "review" / "review.kicad_pcb")],
+    ]
+    assert (tmp_path / "review" / "fp-lib-table").is_file()
