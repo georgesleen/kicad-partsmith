@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-MODEL_EXTENSIONS: frozenset[str] = frozenset({".step", ".stp", ".wrl"})
+MODEL_EXTENSIONS: frozenset[str] = frozenset({".step", ".stp", ".stpz", ".wrl"})
 PROPERTY_FONT_SIZE: float = 1.27
 
 

@@ -44,9 +44,28 @@ from .paths import (
     models_dir_state_value,
     slugify,
 )
+from .preview import (
+    footprint_preview_lines,
+    render_footprint_png,
+    render_symbol_png,
+    symbol_preview_lines,
+)
 from .review import FileChange, ImportRecord, record_file, record_symbol, review_import
 from .selectors import SelectionOption, options_from_values
 from .state import get_state_str, load_state, save_state
+from .stock import (
+    StockPaths,
+    discover_stock_paths,
+    extract_stock_symbol,
+    extract_symbol_from_file,
+    list_stock_footprint_libraries,
+    list_stock_footprints,
+    list_stock_symbol_libraries,
+    list_stock_symbols,
+    parse_footprint_reference,
+    resolve_stock_footprint_models,
+    stock_footprint_path,
+)
 from .symbols import (
     PropertyBlock,
     SymbolBlock,
@@ -63,7 +82,19 @@ from .symbols import (
 from .types import ConverterCommand, LcscId
 from .types import lcsc_id as parse_lcsc_id
 
-FootprintMode = Literal["generated", "existing", "none"]
+SymbolMode = Literal["generated", "existing", "stock", "none"]
+FootprintMode = Literal["generated", "existing", "stock", "none"]
+
+
+@dataclass
+class SymbolSourceChoice:
+    """Symbol source for an import."""
+
+    mode: SymbolMode
+    existing_library: str | None = None
+    existing_symbol: str | None = None
+    stock_library: str | None = None
+    stock_symbol: str | None = None
 
 
 @dataclass
@@ -73,15 +104,18 @@ class FootprintLinkChoice:
     mode: FootprintMode
     existing_library: str | None = None
     existing_footprint: str | None = None
+    stock_library: str | None = None
+    stock_footprint: str | None = None
 
     def reference(self, generated_library: str | None, generated_footprint: str | None) -> str:
         # Repo-specific mapping stays here. The converter only stages a generated
-        # footprint; linking to an existing repo footprint is handled entirely by
-        # the wrapper after staging.
-        if self.mode == "generated":
+        # footprint; linking to an existing repo footprint or copying a KiCad stock
+        # footprint is handled entirely by the wrapper after staging.
+        if self.mode in {"generated", "stock"}:
             if not generated_library or not generated_footprint:
+                label = "generated" if self.mode == "generated" else "stock"
                 raise ImportErrorWithExitCode(
-                    "generated footprint link requested without an imported footprint",
+                    f"{label} footprint link requested without an imported footprint",
                     exit_code=1,
                 )
             return f"{generated_library}:{generated_footprint}"
@@ -98,7 +132,7 @@ class FootprintLinkChoice:
 @dataclass
 class ImportPlan:
     lcsc_id: LcscId
-    converter_command: ConverterCommand
+    converter_command: ConverterCommand | None
     stage_name: str
     part: LCSCPart | None
     import_symbol: bool
@@ -121,24 +155,38 @@ class ImportPlan:
     overwrite_footprint: bool
     overwrite_models: bool
     verbose: bool
+    symbol_source: SymbolSourceChoice | None = None
+    stock_paths: StockPaths | None = None
+
+    @property
+    def effective_symbol_mode(self) -> SymbolMode:
+        """Resolved symbol mode, falling back to ``import_symbol`` when unset."""
+        if self.symbol_source is not None:
+            return self.symbol_source.mode
+        return "generated" if self.import_symbol else "none"
 
     @property
     def import_footprint(self) -> bool:
-        """Whether the plan imports the EasyEDA footprint."""
-        return self.footprint_link.mode == "generated"
+        """Whether the plan writes a footprint into a repo library (EasyEDA or KiCad stock)."""
+        return self.footprint_link.mode in {"generated", "stock"}
+
+    @property
+    def needs_converter(self) -> bool:
+        """Whether the plan requires running easyeda2kicad."""
+        return self.effective_symbol_mode == "generated" or self.footprint_link.mode == "generated"
 
 
 @dataclass
 class StagedArtifacts:
     stage_dir: Path
     output_base: Path
-    symbol_block: SymbolBlock
-    staged_symbol_path: Path
+    symbol_block: SymbolBlock | None
+    staged_symbol_path: Path | None
     staged_properties: list[PropertyBlock]
     staged_footprint_path: Path | None
     staged_footprint_name: str | None
     staged_model_paths: list[Path]
-    converter_result: subprocess.CompletedProcess[str]
+    converter_result: subprocess.CompletedProcess[str] | None
 
 
 def run_import(args: argparse.Namespace) -> None:
@@ -197,12 +245,8 @@ def build_initial_plan(
     state: dict[str, object],
     ui: Prompter | None,
     lookup: Callable[[LcscId], LCSCPart | None] = lookup_part,
+    stock_paths: StockPaths | None = None,
 ) -> ImportPlan:
-    default_import_symbol = (
-        state_bool(state, "last_import_symbol", True) if ui is not None else True
-    )
-
-    converter_command = resolve_converter_command(args.converter_command)
     lcsc_id = normalize_lcsc_id(
         resolve_text_value(
             args.lcsc_id,
@@ -226,18 +270,32 @@ def build_initial_plan(
         else None
     )
 
-    import_symbol = resolve_import_flag(
-        explicit=not args.no_symbol if args.no_symbol else None,
+    resolved_stock_paths: StockPaths | None = stock_paths
+
+    def get_stock_paths() -> StockPaths:
+        nonlocal resolved_stock_paths
+        if resolved_stock_paths is None:
+            resolved_stock_paths = discover_stock_paths()
+        return resolved_stock_paths
+
+    symbol_source = resolve_symbol_source_choice(
+        args=args,
+        state=state,
         ui=ui,
-        prompt="Import symbol",
-        default=default_import_symbol,
+        category_library=category_library,
+        get_stock_paths=get_stock_paths,
     )
+    import_symbol = symbol_source.mode != "none"
     symbol_library = (
         resolve_library_choice(
             provided=args.symbol_lib,
             prompt_title="Select symbol library",
             existing=list_symbol_libraries(),
-            default=category_library or get_state_str(state, "last_symbol_lib"),
+            default=(
+                symbol_source.existing_library
+                or category_library
+                or get_state_str(state, "last_symbol_lib")
+            ),
             ui=ui,
             create_label="Create new symbol library...",
             preview=list_library_symbols,
@@ -246,23 +304,46 @@ def build_initial_plan(
         else None
     )
 
+    stock_symbol_footprint_hint: tuple[str, str] | None = None
+    if symbol_source.mode == "stock" and symbol_source.stock_library and symbol_source.stock_symbol:
+        stock_block = extract_stock_symbol(
+            symbol_source.stock_library, symbol_source.stock_symbol, get_stock_paths()
+        )
+        stock_fp_ref = get_first_property_value(
+            parse_symbol_properties(stock_block.text), "Footprint"
+        )
+        stock_symbol_footprint_hint = parse_footprint_reference(stock_fp_ref)
+
     footprint_link = resolve_footprint_link_choice(
         args=args,
         state=state,
         ui=ui,
         import_symbol=import_symbol,
         symbol_library=symbol_library,
+        get_stock_paths=get_stock_paths,
+        stock_footprint_hint=stock_symbol_footprint_hint,
     )
-    if not import_symbol and footprint_link.mode != "generated":
+    import_footprint = footprint_link.mode in {"generated", "stock"}
+    if not import_symbol and not import_footprint:
         raise ImportErrorWithExitCode(
-            "nothing to import: enable the symbol or the EasyEDA footprint",
+            "nothing to import: enable a symbol or a footprint to copy/import",
             exit_code=1,
         )
 
+    needs_converter = symbol_source.mode == "generated" or footprint_link.mode == "generated"
+    converter_command = (
+        resolve_converter_command(args.converter_command) if needs_converter else None
+    )
+
+    footprint_prompt_title = (
+        "Select footprint library for the copied KiCad footprint"
+        if footprint_link.mode == "stock"
+        else "Select footprint library for the EasyEDA footprint"
+    )
     footprint_library = (
         resolve_library_choice(
             provided=args.footprint_lib,
-            prompt_title="Select footprint library for the EasyEDA footprint",
+            prompt_title=footprint_prompt_title,
             existing=list_footprint_libraries(),
             default=first_existing(
                 [symbol_library, get_state_str(state, "last_footprint_lib")],
@@ -272,10 +353,10 @@ def build_initial_plan(
             create_label="Create new footprint library...",
             preview=list_library_footprints,
         )
-        if footprint_link.mode == "generated"
+        if import_footprint
         else None
     )
-    import_3d = footprint_link.mode == "generated" and resolve_import_flag(
+    import_3d = import_footprint and resolve_import_flag(
         explicit=False if args.no_3d else None,
         ui=ui,
         prompt="Import 3D models",
@@ -317,6 +398,8 @@ def build_initial_plan(
         overwrite_footprint=args.overwrite_footprint,
         overwrite_models=args.overwrite_models,
         verbose=args.verbose,
+        symbol_source=symbol_source,
+        stock_paths=resolved_stock_paths,
     )
 
 
@@ -345,46 +428,121 @@ def stage_converter_output(plan: ImportPlan, convert: Converter = run_converter)
     stage_dir = get_config().tmp_path / plan.stage_name
     output_base = stage_dir / "generated"
     reset_stage_dir(stage_dir)
-    converter_result = convert(
-        converter_command=plan.converter_command,
-        lcsc_id=plan.lcsc_id,
-        output_base=output_base,
-        verbose=plan.verbose,
-    )
 
-    staged_symbol_path = output_base.with_suffix(".kicad_sym")
-    staged_footprint_dir = output_base.with_suffix(".pretty")
-    staged_model_dir = output_base.with_suffix(".3dshapes")
+    converter_result: subprocess.CompletedProcess[str] | None = None
+    symbol_block: SymbolBlock | None = None
+    staged_symbol_path: Path | None = None
+    staged_properties: list[PropertyBlock] = []
+    staged_footprint_path: Path | None = None
+    staged_footprint_name: str | None = None
+    staged_model_paths: list[Path] = []
 
-    if not staged_symbol_path.is_file():
-        raise ImportErrorWithExitCode(
-            f"converter did not produce {staged_symbol_path}", exit_code=3
-        )
-    if not staged_footprint_dir.is_dir():
-        raise ImportErrorWithExitCode(
-            f"converter did not produce {staged_footprint_dir}", exit_code=3
+    if plan.needs_converter:
+        if plan.converter_command is None:
+            raise ImportErrorWithExitCode("converter command is missing", exit_code=1)
+        converter_result = convert(
+            converter_command=plan.converter_command,
+            lcsc_id=plan.lcsc_id,
+            output_base=output_base,
+            verbose=plan.verbose,
         )
 
-    symbol_block = extract_single_symbol(staged_symbol_path)
-    staged_properties = parse_symbol_properties(symbol_block.text)
+        easyeda_symbol_path = output_base.with_suffix(".kicad_sym")
+        easyeda_footprint_dir = output_base.with_suffix(".pretty")
+        easyeda_model_dir = output_base.with_suffix(".3dshapes")
 
-    footprint_files = sorted(staged_footprint_dir.glob("*.kicad_mod"))
-    if len(footprint_files) != 1:
-        raise ImportErrorWithExitCode(
-            f"expected exactly one staged footprint, found {len(footprint_files)}",
-            exit_code=3,
+        if not easyeda_symbol_path.is_file():
+            raise ImportErrorWithExitCode(
+                f"converter did not produce {easyeda_symbol_path}", exit_code=3
+            )
+        if not easyeda_footprint_dir.is_dir():
+            raise ImportErrorWithExitCode(
+                f"converter did not produce {easyeda_footprint_dir}", exit_code=3
+            )
+
+        if plan.effective_symbol_mode == "generated":
+            staged_symbol_path = easyeda_symbol_path
+            symbol_block = extract_single_symbol(easyeda_symbol_path)
+            staged_properties = parse_symbol_properties(symbol_block.text)
+
+        footprint_files = sorted(easyeda_footprint_dir.glob("*.kicad_mod"))
+        if len(footprint_files) != 1:
+            raise ImportErrorWithExitCode(
+                f"expected exactly one staged footprint, found {len(footprint_files)}",
+                exit_code=3,
+            )
+        if plan.footprint_link.mode == "generated":
+            staged_footprint_path = footprint_files[0]
+            staged_footprint_name = parse_footprint_name(staged_footprint_path)
+            staged_model_paths = (
+                sorted(
+                    path
+                    for path in easyeda_model_dir.iterdir()
+                    if path.is_file() and path.suffix.lower() in MODEL_EXTENSIONS
+                )
+                if easyeda_model_dir.is_dir()
+                else []
+            )
+
+    stock_paths = plan.stock_paths
+    if plan.effective_symbol_mode == "existing":
+        if (
+            plan.symbol_source is None
+            or not plan.symbol_source.existing_library
+            or not plan.symbol_source.existing_symbol
+        ):
+            raise ImportErrorWithExitCode(
+                "existing repo symbol copy requires library and symbol name",
+                exit_code=1,
+            )
+        symbol_block = extract_symbol_from_file(
+            symbol_library_path(plan.symbol_source.existing_library),
+            plan.symbol_source.existing_symbol,
+            label="existing",
         )
-    staged_footprint_path = footprint_files[0]
-    staged_footprint_name = parse_footprint_name(staged_footprint_path)
-    staged_model_paths = (
-        sorted(
-            path
-            for path in staged_model_dir.iterdir()
-            if path.is_file() and path.suffix.lower() in MODEL_EXTENSIONS
+        staged_properties = parse_symbol_properties(symbol_block.text)
+
+    if plan.effective_symbol_mode == "stock":
+        if (
+            plan.symbol_source is None
+            or not plan.symbol_source.stock_library
+            or not plan.symbol_source.stock_symbol
+        ):
+            raise ImportErrorWithExitCode(
+                "stock symbol import requires stock library and symbol name",
+                exit_code=1,
+            )
+        if stock_paths is None:
+            stock_paths = discover_stock_paths()
+        symbol_block = extract_stock_symbol(
+            plan.symbol_source.stock_library,
+            plan.symbol_source.stock_symbol,
+            stock_paths,
         )
-        if staged_model_dir.is_dir()
-        else []
-    )
+        staged_properties = parse_symbol_properties(symbol_block.text)
+
+    if plan.footprint_link.mode == "stock":
+        if not plan.footprint_link.stock_library or not plan.footprint_link.stock_footprint:
+            raise ImportErrorWithExitCode(
+                "stock footprint copy requires stock library and footprint name",
+                exit_code=1,
+            )
+        if stock_paths is None:
+            stock_paths = discover_stock_paths()
+        staged_footprint_path = stock_footprint_path(
+            plan.footprint_link.stock_library,
+            plan.footprint_link.stock_footprint,
+            stock_paths,
+        )
+        staged_footprint_name = parse_footprint_name(staged_footprint_path)
+        if plan.import_3d:
+            found_models, missing_models = resolve_stock_footprint_models(
+                staged_footprint_path.read_text(encoding="utf-8"),
+                stock_paths,
+            )
+            for missing_ref in missing_models:
+                print(f"Warning: stock 3D model not found: {missing_ref}")
+            staged_model_paths = found_models
 
     return StagedArtifacts(
         stage_dir=stage_dir,
@@ -399,6 +557,10 @@ def stage_converter_output(plan: ImportPlan, convert: Converter = run_converter)
     )
 
 
+def _clean_text(value: str) -> str:
+    return " ".join(value.split())
+
+
 def enrich_plan_with_metadata(
     *,
     plan: ImportPlan,
@@ -408,6 +570,8 @@ def enrich_plan_with_metadata(
 ) -> ImportPlan:
     if not plan.import_symbol:
         return plan
+    if artifacts.symbol_block is None:
+        raise ImportErrorWithExitCode("staged symbol data is missing", exit_code=3)
 
     staged_property_map = {prop.name: prop for prop in artifacts.staged_properties}
 
@@ -416,59 +580,110 @@ def enrich_plan_with_metadata(
 
     part = plan.part
     suggestion = suggest_for_part(part) if part is not None else None
+    mode = plan.effective_symbol_mode
+    is_copied_symbol = mode in {"stock", "existing"}
+    is_existing_symbol = mode == "existing"
+
+    default_symbol_name = (
+        suggestion.name
+        if suggestion
+        else sanitize_symbol_name(part.mpn)
+        if is_copied_symbol and part and part.mpn
+        else sanitize_symbol_name(artifacts.symbol_block.name)
+    )
     symbol_name = sanitize_symbol_name(
         resolve_metadata_value(
             provided=args.symbol_name,
             prompt="Symbol name",
-            default=suggestion.name
-            if suggestion
-            else sanitize_symbol_name(artifacts.symbol_block.name),
+            default=default_symbol_name,
             ui=ui,
             required=True,
         )
     )
+
+    if suggestion:
+        default_value = suggestion.value
+    elif symbol_name != default_symbol_name:
+        default_value = symbol_name
+    elif is_copied_symbol and part and part.mpn:
+        default_value = part.mpn
+    else:
+        default_value = staged("Value")
+
+    staged_datasheet = "" if staged("Datasheet") == "~" else staged("Datasheet")
+    if is_existing_symbol:
+        default_datasheet = part.datasheet_url if part else ""
+        default_manufacturer = part.manufacturer if part else ""
+        default_mpn = part.mpn if part else ""
+        raw_description = (
+            (suggestion.description if suggestion else "")
+            or (part.description if part else "")
+            or staged("Description")
+        )
+    else:
+        default_datasheet = (
+            (part.datasheet_url if is_copied_symbol and part else "")
+            or staged_datasheet
+            or (part.datasheet_url if part else "")
+        )
+        default_manufacturer = (part.manufacturer if part else "") or get_first_property_value(
+            artifacts.staged_properties, "Manufacturer"
+        )
+        default_mpn = staged("MPN") or staged("Mfr. Part #") or (part.mpn if part else "")
+        raw_description = (
+            (suggestion.description if suggestion else "")
+            or staged("Description")
+            or (part.description if part else "")
+        )
+
+    part_package = "" if not part or part.package.strip() == "-" else part.package.strip()
+    copied_package = staged(get_config().fields.package) if is_existing_symbol else ""
+    default_package = (
+        (suggestion.package if suggestion else "")
+        or copied_package
+        or artifacts.staged_footprint_name
+        or part_package
+    )
+
     value = resolve_metadata_value(
         provided=args.value,
         prompt="Value",
-        default=suggestion.value if suggestion else staged("Value"),
+        default=default_value,
         ui=ui,
         required=False,
     )
     manufacturer = resolve_metadata_value(
         provided=args.manufacturer,
         prompt="Manufacturer",
-        default=(part.manufacturer if part else "")
-        or get_first_property_value(artifacts.staged_properties, "Manufacturer"),
+        default=default_manufacturer,
         ui=ui,
         required=not args.field_validation_override,
     )
     datasheet = resolve_metadata_value(
         provided=args.datasheet,
         prompt="Datasheet",
-        default=staged("Datasheet") or (part.datasheet_url if part else ""),
+        default=default_datasheet,
         ui=ui,
         required=False,
     )
     description = resolve_metadata_value(
         provided=args.description,
         prompt="Description",
-        default=(suggestion.description if suggestion else "")
-        or staged("Description")
-        or (part.description if part else ""),
+        default=_clean_text(raw_description),
         ui=ui,
         required=not args.field_validation_override,
     )
     mpn = resolve_metadata_value(
         provided=args.mpn,
         prompt="MPN",
-        default=staged("MPN") or staged("Mfr. Part #") or (part.mpn if part else ""),
+        default=default_mpn,
         ui=ui,
         required=not args.field_validation_override,
     )
     package = resolve_metadata_value(
         provided=args.package,
         prompt="Package",
-        default=artifacts.staged_footprint_name or (part.package if part else ""),
+        default=default_package,
         ui=ui,
         required=not args.field_validation_override,
     )
@@ -503,13 +718,13 @@ def validate_plan(plan: ImportPlan, artifacts: StagedArtifacts) -> None:
     if plan.import_symbol and not plan.symbol_library:
         raise ImportErrorWithExitCode("symbol import requires a target symbol library")
     if plan.import_footprint and not plan.footprint_library:
-        raise ImportErrorWithExitCode(
-            "generated footprint import requires a target footprint library"
-        )
+        raise ImportErrorWithExitCode("footprint import requires a target footprint library")
     if plan.import_3d and plan.models_dir is None:
         raise ImportErrorWithExitCode("3D import requires a models directory")
 
     if plan.import_symbol:
+        if artifacts.symbol_block is None:
+            raise ImportErrorWithExitCode("staged symbol data is missing", exit_code=3)
         if plan.footprint_link.mode == "existing":
             if (
                 not plan.footprint_link.existing_library
@@ -537,7 +752,7 @@ def validate_plan(plan: ImportPlan, artifacts: StagedArtifacts) -> None:
                     exit_code=1,
                 )
 
-    if plan.footprint_link.mode == "generated" and not artifacts.staged_footprint_name:
+    if plan.import_footprint and not artifacts.staged_footprint_name:
         raise ImportErrorWithExitCode("staged footprint data is missing", exit_code=3)
 
 
@@ -604,6 +819,8 @@ def apply_import_plan(
 
     symbol_change = None
     if plan.import_symbol and symbol_target is not None:
+        if artifacts.symbol_block is None:
+            raise ImportErrorWithExitCode("staged symbol data is missing", exit_code=3)
         prepared_symbol = prepare_symbol_block(
             symbol_block=rename_symbol(
                 artifacts.symbol_block.text, artifacts.symbol_block.name, plan.symbol_name
@@ -648,8 +865,8 @@ def render_summary(plan: ImportPlan, artifacts: StagedArtifacts) -> str:
     lines = [
         "Import summary:",
         f"  LCSC ID: {plan.lcsc_id}",
-        f"  converter: {plan.converter_command}",
-        f"  symbol import: {'yes' if plan.import_symbol else 'no'}",
+        f"  converter: {plan.converter_command or 'none (KiCad stock)'}",
+        f"  symbol: {describe_symbol_source(plan)}",
         f"  footprint: {describe_footprint_link(plan.footprint_link)}",
         f"  3D model import: {'yes' if plan.import_3d else 'no'}",
     ]
@@ -671,7 +888,12 @@ def render_summary(plan: ImportPlan, artifacts: StagedArtifacts) -> str:
                 + ("no" if symbol_library_path(plan.symbol_library).exists() else "yes")
             )
     if plan.import_footprint and plan.footprint_library:
-        lines.append(f"  EasyEDA footprint library: {plan.footprint_library}")
+        fp_label = (
+            "target footprint library"
+            if plan.footprint_link.mode == "stock"
+            else "EasyEDA footprint library"
+        )
+        lines.append(f"  {fp_label}: {plan.footprint_library}")
         lines.append(
             "  will create footprint library: "
             + ("no" if footprint_library_path(plan.footprint_library).exists() else "yes")
@@ -686,7 +908,7 @@ def render_summary(plan: ImportPlan, artifacts: StagedArtifacts) -> str:
             f"  overwrite symbol: {'yes' if plan.overwrite_symbol else 'no'}",
             f"  overwrite footprint: {'yes' if plan.overwrite_footprint else 'no'}",
             f"  overwrite 3D models: {'yes' if plan.overwrite_models else 'no'}",
-            f"  staged symbol: {artifacts.symbol_block.name}",
+            f"  staged symbol: {artifacts.symbol_block.name if artifacts.symbol_block else 'none'}",
             f"  staged footprint: {artifacts.staged_footprint_name or 'none'}",
             f"  staged models: {len(artifacts.staged_model_paths)}",
             f"  staging directory: {display_path(artifacts.stage_dir)}",
@@ -698,6 +920,7 @@ def render_summary(plan: ImportPlan, artifacts: StagedArtifacts) -> str:
 def build_next_state(plan: ImportPlan) -> dict[str, str | bool]:
     state: dict[str, str | bool] = {
         "last_import_symbol": plan.import_symbol,
+        "last_symbol_mode": plan.effective_symbol_mode,
         "last_footprint_link_mode": plan.footprint_link.mode,
     }
     if plan.symbol_library:
@@ -706,11 +929,32 @@ def build_next_state(plan: ImportPlan) -> dict[str, str | bool]:
         state["last_footprint_lib"] = plan.footprint_library
     if plan.models_dir is not None:
         state["last_models_dir"] = models_dir_state_value(plan.models_dir)
+    if plan.symbol_source and plan.symbol_source.existing_library:
+        state["last_existing_symbol_lib"] = plan.symbol_source.existing_library
+    if plan.symbol_source and plan.symbol_source.stock_library:
+        state["last_stock_symbol_lib"] = plan.symbol_source.stock_library
     if plan.footprint_link.existing_library:
         state["last_existing_footprint_lib"] = plan.footprint_link.existing_library
     if plan.footprint_link.existing_footprint:
         state["last_existing_footprint_name"] = plan.footprint_link.existing_footprint
+    if plan.footprint_link.stock_library:
+        state["last_stock_footprint_lib"] = plan.footprint_link.stock_library
+    if plan.footprint_link.stock_footprint:
+        state["last_stock_footprint_name"] = plan.footprint_link.stock_footprint
     return state
+
+
+def describe_symbol_source(plan: ImportPlan) -> str:
+    mode = plan.effective_symbol_mode
+    if mode == "generated":
+        return "EasyEDA symbol"
+    if mode == "existing" and plan.symbol_source is not None:
+        return (
+            f"existing {plan.symbol_source.existing_library}:{plan.symbol_source.existing_symbol}"
+        )
+    if mode == "stock" and plan.symbol_source is not None:
+        return f"KiCad stock {plan.symbol_source.stock_library}:{plan.symbol_source.stock_symbol}"
+    return "none"
 
 
 def describe_footprint_link(choice: FootprintLinkChoice) -> str:
@@ -718,6 +962,8 @@ def describe_footprint_link(choice: FootprintLinkChoice) -> str:
         return "EasyEDA footprint"
     if choice.mode == "existing":
         return f"existing {choice.existing_library}:{choice.existing_footprint}"
+    if choice.mode == "stock":
+        return f"KiCad stock {choice.stock_library}:{choice.stock_footprint}"
     return "none"
 
 
@@ -735,6 +981,230 @@ def resolve_import_flag(
     return ui.yes_no(prompt, default=default)
 
 
+def resolve_symbol_source_choice(
+    *,
+    args: argparse.Namespace,
+    state: dict[str, object],
+    ui: Prompter | None,
+    category_library: str | None = None,
+    get_stock_paths: Callable[[], StockPaths] = discover_stock_paths,
+) -> SymbolSourceChoice:
+    mode = resolve_symbol_mode(args=args, state=state, ui=ui)
+    if mode == "existing":
+        library = resolve_existing_symbol_library(
+            provided=getattr(args, "existing_symbol_lib", None),
+            default=first_existing(
+                [
+                    category_library,
+                    get_state_str(state, "last_existing_symbol_lib"),
+                    get_state_str(state, "last_symbol_lib"),
+                ],
+                list_symbol_libraries(),
+            ),
+            ui=ui,
+        )
+        symbol_name = resolve_existing_symbol_name(
+            library=library,
+            provided=getattr(args, "existing_symbol", None),
+            ui=ui,
+        )
+        return SymbolSourceChoice(
+            mode="existing",
+            existing_library=library,
+            existing_symbol=symbol_name,
+        )
+    if mode == "stock":
+        paths = get_stock_paths()
+        library = resolve_stock_symbol_library(
+            provided=getattr(args, "stock_symbol_lib", None),
+            default=get_state_str(state, "last_stock_symbol_lib"),
+            paths=paths,
+            ui=ui,
+        )
+        symbol_name = resolve_stock_symbol_name(
+            library=library,
+            provided=getattr(args, "stock_symbol", None),
+            paths=paths,
+            ui=ui,
+        )
+        return SymbolSourceChoice(
+            mode="stock",
+            stock_library=library,
+            stock_symbol=symbol_name,
+        )
+    return SymbolSourceChoice(mode=mode)
+
+
+def resolve_existing_symbol_library(
+    *,
+    provided: str | None,
+    default: str | None,
+    ui: Prompter | None,
+) -> str:
+    if provided:
+        return normalize_library_name(provided)
+    if ui is None:
+        raise ImportErrorWithExitCode(
+            "--existing-symbol-lib is required for existing repo symbol copy",
+            exit_code=1,
+        )
+    available = list_symbol_libraries()
+    return ui.select(
+        title="Select existing repo symbol library",
+        options=options_from_values(available),
+        default_value=default if default in available else None,
+        preview=lambda option: list_library_symbols(option.value),
+    ).value
+
+
+def _preview_cache_dir() -> Path:
+    return get_config().tmp_path / ".preview-cache"
+
+
+def resolve_existing_symbol_name(
+    *,
+    library: str,
+    provided: str | None,
+    ui: Prompter | None,
+) -> str:
+    available = list_library_symbols(library)
+    if provided:
+        value = provided.strip()
+        if value not in available:
+            raise ImportErrorWithExitCode(
+                f"existing symbol {value} not found in {library}",
+                exit_code=1,
+            )
+        return value
+    if ui is None:
+        raise ImportErrorWithExitCode(
+            "--existing-symbol is required for existing repo symbol copy",
+            exit_code=1,
+        )
+    lib_path = symbol_library_path(library)
+    cache_dir = _preview_cache_dir()
+    return ui.select(
+        title=f"Select existing repo symbol in {library}",
+        options=options_from_values(available),
+        detail=lambda option: symbol_preview_lines(lib_path, option.value),
+        image_preview=lambda option: render_symbol_png(lib_path, option.value, cache_dir),
+    ).value
+
+
+def resolve_symbol_mode(
+    *,
+    args: argparse.Namespace,
+    state: dict[str, object],
+    ui: Prompter | None,
+) -> SymbolMode:
+    explicit_source = getattr(args, "symbol_source", None)
+    existing_hint = bool(
+        getattr(args, "existing_symbol_lib", None) or getattr(args, "existing_symbol", None)
+    )
+    stock_hint = bool(
+        getattr(args, "stock_symbol_lib", None) or getattr(args, "stock_symbol", None)
+    )
+    if explicit_source is not None:
+        mode = parse_symbol_mode(explicit_source)
+        if mode != "none" and args.no_symbol:
+            raise ImportErrorWithExitCode(
+                f"--symbol-source {mode} conflicts with --no-symbol", exit_code=1
+            )
+    elif args.no_symbol:
+        if stock_hint:
+            raise ImportErrorWithExitCode(
+                "--stock-symbol-lib/--stock-symbol conflicts with --no-symbol", exit_code=1
+            )
+        if existing_hint:
+            raise ImportErrorWithExitCode(
+                "--existing-symbol-lib/--existing-symbol conflicts with --no-symbol", exit_code=1
+            )
+        mode = "none"
+    elif existing_hint:
+        mode = "existing"
+    elif stock_hint:
+        mode = "stock"
+    elif ui is not None:
+        default_mode = get_state_str(state, "last_symbol_mode")
+        if default_mode is None:
+            default_mode = "generated" if state_bool(state, "last_import_symbol", True) else "none"
+        options = [SelectionOption("generated", "Import the EasyEDA symbol")]
+        if list_symbol_libraries():
+            options.append(SelectionOption("existing", "Copy an existing repo symbol"))
+        options.append(SelectionOption("stock", "Copy a KiCad stock symbol"))
+        options.append(SelectionOption("none", "No symbol"))
+        mode = parse_symbol_mode(
+            ui.select(
+                title="Symbol",
+                options=options,
+                default_value=default_mode,
+            ).value
+        )
+    else:
+        mode = "generated"
+    return mode
+
+
+def parse_symbol_mode(value: str) -> SymbolMode:
+    if value in get_args(SymbolMode):
+        return cast(SymbolMode, value)
+    raise ImportErrorWithExitCode(f"unknown symbol mode: {value}", exit_code=1)
+
+
+def resolve_stock_symbol_library(
+    *,
+    provided: str | None,
+    default: str | None,
+    paths: StockPaths,
+    ui: Prompter | None,
+) -> str:
+    available = list_stock_symbol_libraries(paths)
+    if provided:
+        value = provided.removesuffix(".kicad_sym").strip()
+        if value not in available:
+            raise ImportErrorWithExitCode(f"stock symbol library not found: {value}", exit_code=1)
+        return value
+    if ui is None:
+        raise ImportErrorWithExitCode(
+            "--stock-symbol-lib is required for stock symbol import", exit_code=1
+        )
+    return ui.select(
+        title="Select KiCad stock symbol library",
+        options=options_from_values(available),
+        default_value=default if default in available else None,
+    ).value
+
+
+def resolve_stock_symbol_name(
+    *,
+    library: str,
+    provided: str | None,
+    paths: StockPaths,
+    ui: Prompter | None,
+) -> str:
+    available = list_stock_symbols(library, paths)
+    if provided:
+        value = provided.strip()
+        if value not in available:
+            raise ImportErrorWithExitCode(
+                f"stock symbol {value} not found in {library}", exit_code=1
+            )
+        return value
+    if ui is None:
+        raise ImportErrorWithExitCode(
+            "--stock-symbol is required for stock symbol import", exit_code=1
+        )
+    assert paths.symbol_dir is not None
+    lib_path = paths.symbol_dir / f"{library}.kicad_sym"
+    cache_dir = _preview_cache_dir()
+    return ui.select(
+        title=f"Select KiCad stock symbol in {library}",
+        options=options_from_values(available),
+        detail=lambda option: symbol_preview_lines(lib_path, option.value),
+        image_preview=lambda option: render_symbol_png(lib_path, option.value, cache_dir),
+    ).value
+
+
 def resolve_footprint_link_choice(
     *,
     args: argparse.Namespace,
@@ -742,30 +1212,116 @@ def resolve_footprint_link_choice(
     ui: Prompter | None,
     import_symbol: bool,
     symbol_library: str | None,
+    get_stock_paths: Callable[[], StockPaths] = discover_stock_paths,
+    stock_footprint_hint: tuple[str, str] | None = None,
 ) -> FootprintLinkChoice:
     mode = resolve_footprint_mode(args=args, state=state, ui=ui, import_symbol=import_symbol)
-    if mode != "existing":
-        return FootprintLinkChoice(mode=mode)
+    if mode == "existing":
+        library = resolve_existing_footprint_library(
+            provided=args.existing_footprint_lib,
+            default=first_existing(
+                [symbol_library, get_state_str(state, "last_existing_footprint_lib")],
+                list_footprint_libraries(),
+            ),
+            ui=ui,
+        )
+        footprint = resolve_existing_footprint_name(
+            library=library,
+            provided=args.existing_footprint,
+            default=get_state_str(state, "last_existing_footprint_name"),
+            ui=ui,
+        )
+        return FootprintLinkChoice(
+            mode=mode,
+            existing_library=library,
+            existing_footprint=footprint,
+        )
+    if mode == "stock":
+        paths = get_stock_paths()
+        hint_lib = stock_footprint_hint[0] if stock_footprint_hint else None
+        hint_fp = stock_footprint_hint[1] if stock_footprint_hint else None
+        library = resolve_stock_footprint_library(
+            provided=getattr(args, "stock_footprint_lib", None),
+            default=hint_lib or get_state_str(state, "last_stock_footprint_lib"),
+            paths=paths,
+            ui=ui,
+        )
+        default_fp = (
+            hint_fp
+            if hint_lib == library and hint_fp
+            else get_state_str(state, "last_stock_footprint_name")
+        )
+        footprint = resolve_stock_footprint_name(
+            library=library,
+            provided=getattr(args, "stock_footprint", None),
+            default=default_fp,
+            paths=paths,
+            ui=ui,
+        )
+        return FootprintLinkChoice(
+            mode=mode,
+            stock_library=library,
+            stock_footprint=footprint,
+        )
+    return FootprintLinkChoice(mode=mode)
 
-    library = resolve_existing_footprint_library(
-        provided=args.existing_footprint_lib,
-        default=first_existing(
-            [symbol_library, get_state_str(state, "last_existing_footprint_lib")],
-            list_footprint_libraries(),
-        ),
-        ui=ui,
-    )
-    footprint = resolve_existing_footprint_name(
-        library=library,
-        provided=args.existing_footprint,
-        default=get_state_str(state, "last_existing_footprint_name"),
-        ui=ui,
-    )
-    return FootprintLinkChoice(
-        mode=mode,
-        existing_library=library,
-        existing_footprint=footprint,
-    )
+
+def resolve_stock_footprint_library(
+    *,
+    provided: str | None,
+    default: str | None,
+    paths: StockPaths,
+    ui: Prompter | None,
+) -> str:
+    available = list_stock_footprint_libraries(paths)
+    if provided:
+        value = provided.removesuffix(".pretty").strip()
+        if value not in available:
+            raise ImportErrorWithExitCode(
+                f"stock footprint library not found: {value}", exit_code=1
+            )
+        return value
+    if ui is None:
+        raise ImportErrorWithExitCode(
+            "--stock-footprint-lib is required for stock footprint copy", exit_code=1
+        )
+    return ui.select(
+        title="Select KiCad stock footprint library",
+        options=options_from_values(available),
+        default_value=default if default in available else None,
+    ).value
+
+
+def resolve_stock_footprint_name(
+    *,
+    library: str,
+    provided: str | None,
+    default: str | None,
+    paths: StockPaths,
+    ui: Prompter | None,
+) -> str:
+    available = list_stock_footprints(library, paths)
+    if provided:
+        value = provided.removesuffix(".kicad_mod").strip()
+        if value not in available:
+            raise ImportErrorWithExitCode(
+                f"stock footprint {value} not found in {library}", exit_code=1
+            )
+        return value
+    if ui is None:
+        raise ImportErrorWithExitCode(
+            "--stock-footprint is required for stock footprint copy", exit_code=1
+        )
+    assert paths.footprint_dir is not None
+    fp_dir = paths.footprint_dir / f"{library}.pretty"
+    cache_dir = _preview_cache_dir()
+    return ui.select(
+        title=f"Select KiCad stock footprint in {library}",
+        options=options_from_values(available),
+        default_value=default if default in available else None,
+        detail=lambda option: footprint_preview_lines(fp_dir / f"{option.value}.kicad_mod"),
+        image_preview=lambda option: render_footprint_png(fp_dir, option.value, cache_dir),
+    ).value
 
 
 def resolve_footprint_mode(
@@ -775,18 +1331,29 @@ def resolve_footprint_mode(
     ui: Prompter | None,
     import_symbol: bool,
 ) -> FootprintMode:
+    stock_hint = bool(
+        getattr(args, "stock_footprint_lib", None) or getattr(args, "stock_footprint", None)
+    )
     if args.footprint_link_mode is not None:
         mode = parse_footprint_mode(args.footprint_link_mode)
-        if mode == "generated" and args.no_footprint:
+        if mode in {"generated", "stock"} and args.no_footprint:
             raise ImportErrorWithExitCode(
-                "--footprint-link-mode generated conflicts with --no-footprint", exit_code=1
+                f"--footprint-link-mode {mode} conflicts with --no-footprint", exit_code=1
             )
     elif args.no_footprint:
+        if stock_hint:
+            raise ImportErrorWithExitCode(
+                "--stock-footprint-lib/--stock-footprint conflicts with --no-footprint",
+                exit_code=1,
+            )
         mode = "none"
+    elif stock_hint:
+        mode = "stock"
     elif ui is not None:
         options = [SelectionOption("generated", "Import the EasyEDA footprint")]
         if import_symbol:
             options.append(SelectionOption("existing", "Link an existing repo footprint"))
+        options.append(SelectionOption("stock", "Copy a KiCad stock footprint"))
         options.append(SelectionOption("none", "No footprint"))
         mode = parse_footprint_mode(
             ui.select(
@@ -856,10 +1423,14 @@ def resolve_existing_footprint_name(
             exit_code=1,
         )
     options = options_from_values(existing_footprints)
+    fp_dir = footprint_library_path(library)
+    cache_dir = _preview_cache_dir()
     return ui.select(
         title=f"Select existing footprint in {library}",
         options=options,
         default_value=default if default in existing_footprints else None,
+        detail=lambda option: footprint_preview_lines(fp_dir / f"{option.value}.kicad_mod"),
+        image_preview=lambda option: render_footprint_png(fp_dir, option.value, cache_dir),
     ).value
 
 

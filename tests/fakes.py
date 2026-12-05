@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from partsmith.selectors import SelectionOption
 
@@ -48,6 +49,8 @@ class ScriptedPrompter:
         options: Sequence[SelectionOption],
         default_value: str | None = None,
         preview: Callable[[SelectionOption], Sequence[str]] | None = None,
+        detail: Callable[[SelectionOption], Sequence[str]] | None = None,
+        image_preview: Callable[[SelectionOption], Path | None] | None = None,
     ) -> SelectionOption:
         answer = self._next(Question("select", title, default_value))
         value = default_value if answer is None else answer

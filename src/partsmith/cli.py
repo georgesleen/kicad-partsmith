@@ -14,12 +14,44 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         "--footprint-lib", help="Target footprint library, for example GS_Connectors"
     )
     parser.add_argument(
+        "--symbol-source",
+        choices=("generated", "existing", "stock", "none"),
+        help=(
+            "Where to get the symbol: EasyEDA (generated), an existing repo symbol (existing),"
+            " KiCad stock library (stock), or none"
+        ),
+    )
+    parser.add_argument(
+        "--existing-symbol-lib",
+        help="Existing repo symbol library to copy from, for example GS_Connectors",
+    )
+    parser.add_argument(
+        "--existing-symbol",
+        help="Existing repo symbol name to copy as a template, for example XT60_M",
+    )
+    parser.add_argument(
+        "--stock-symbol-lib",
+        help="KiCad stock symbol library to copy from, for example Connector",
+    )
+    parser.add_argument(
+        "--stock-symbol",
+        help="KiCad stock symbol name to copy, for example USB_C_Receptacle_USB2.0_16P",
+    )
+    parser.add_argument(
         "--existing-footprint-lib",
         help="Existing footprint library to link to, for example GS_SO",
     )
     parser.add_argument(
         "--existing-footprint",
         help="Existing footprint name to link to, for example SOIC-8_5.3x5.3mm_P1.27mm",
+    )
+    parser.add_argument(
+        "--stock-footprint-lib",
+        help="KiCad stock footprint library to copy from, for example Connector_USB",
+    )
+    parser.add_argument(
+        "--stock-footprint",
+        help="KiCad stock footprint name to copy, for example USB_C_Receptacle_HRO_TYPE-C-31-M-12",
     )
     parser.add_argument(
         "--models-dir",
@@ -87,7 +119,7 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument(
         "--footprint-link-mode",
-        choices=("generated", "existing", "none"),
+        choices=("generated", "existing", "stock", "none"),
         help="How an imported symbol should link its Footprint field",
     )
     parser.add_argument(

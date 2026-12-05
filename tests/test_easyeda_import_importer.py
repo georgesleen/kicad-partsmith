@@ -506,14 +506,14 @@ def test_interactive_plan_defaults_to_symbol_library_and_3d_models(
         "last_symbol_lib": "GS_Acoustic",
         "last_existing_footprint_lib": "GS_Connectors",
     }
-    ui = ScriptedPrompter(["", None, "generated", None, "", ""])
+    ui = ScriptedPrompter([None, None, "generated", None, "", ""])
 
     plan = build_initial_plan(
         parse_args(["--lcsc-id", "C165948"]), state, ui=ui, lookup=lambda _lcsc_id: USB_C_PART
     )
 
     assert [(q.kind, q.prompt, q.default) for q in ui.questions] == [
-        ("yes_no", "Import symbol", True),
+        ("select", "Symbol", "generated"),
         ("select", "Select symbol library", "GS_Connectors"),
         ("select", "Footprint", "existing"),
         ("select", "Select footprint library for the EasyEDA footprint", "GS_Connectors"),

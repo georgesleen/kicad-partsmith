@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable, Sequence
+from pathlib import Path
 from typing import Any, Protocol, cast
 
 from .errors import ImportErrorWithExitCode
@@ -51,6 +52,8 @@ class Prompter(Protocol):
         options: Sequence[SelectionOption],
         default_value: str | None = None,
         preview: Callable[[SelectionOption], Sequence[str]] | None = None,
+        detail: Callable[[SelectionOption], Sequence[str]] | None = None,
+        image_preview: Callable[[SelectionOption], Path | None] | None = None,
     ) -> SelectionOption: ...
 
 
@@ -70,7 +73,14 @@ class TerminalPrompter:
         options: Sequence[SelectionOption],
         default_value: str | None = None,
         preview: Callable[[SelectionOption], Sequence[str]] | None = None,
+        detail: Callable[[SelectionOption], Sequence[str]] | None = None,
+        image_preview: Callable[[SelectionOption], Path | None] | None = None,
     ) -> SelectionOption:
         return select_one(
-            title=title, options=options, default_value=default_value, preview=preview
+            title=title,
+            options=options,
+            default_value=default_value,
+            preview=preview,
+            detail=detail,
+            image_preview=image_preview,
         )

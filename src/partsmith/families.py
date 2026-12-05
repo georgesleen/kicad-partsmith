@@ -14,15 +14,17 @@ SCHOTTKY_MAX_FORWARD_MV = 600.0
 
 @dataclass(frozen=True)
 class PartSuggestion:
-    """Suggested symbol name, Value, Description, and Reference fields for a part.
+    """Suggested symbol name, Value, Description, Reference, and Package fields for a part.
 
     An empty ``reference`` keeps the reference designator of the source symbol.
+    An empty ``package`` falls back to the footprint or LCSC package.
     """
 
     name: str
     value: str
     description: str
     reference: str = ""
+    package: str = ""
 
 
 class UnsupportedPart(Exception):
@@ -194,6 +196,37 @@ def usb_c_socket(part: LCSCPart) -> Variables:
     }
 
 
+_XT_MPN_RE = re.compile(r"\b(XT(?:30|60|90))([A-Z0-9]*?)[-_ ]?([MF])(?:\b|\.)", re.IGNORECASE)
+
+
+def xt_connector(part: LCSCPart) -> Variables:
+    match = _XT_MPN_RE.search(part.mpn) or _XT_MPN_RE.search(part.description)
+    if not match:
+        raise UnsupportedPart(part.lcsc_id)
+    series = match.group(1).upper()
+    variant = match.group(2).upper()
+    gender_short = match.group(3).upper()
+    gender = "Male" if gender_short == "M" else "Female"
+
+    attr_values = " ".join(part.attributes.values())
+    text = " ".join([part.description, attr_values]).lower()
+    if "right angle" in text or "horizontal" in text or "PW" in variant:
+        orientation = "Horizontal"
+    elif "vertical" in text or "straight" in text or variant in {"", "H", "PB"}:
+        orientation = "Vertical"
+    else:
+        orientation = ""
+
+    return {
+        "series": series,
+        "gender_short": gender_short,
+        "gender": gender,
+        "orientation": orientation,
+        "orientation_suffix": f"_{orientation}" if orientation else "",
+        "package": series,
+    }
+
+
 @dataclass(frozen=True)
 class Family:
     """A part family: the variables it reads from LCSC and its default field formats."""
@@ -306,6 +339,15 @@ FAMILIES: dict[str, Family] = {
             reference="J",
         ),
     ),
+    "xt_connector": Family(
+        xt_connector,
+        FamilyFormat(
+            name="{series}_{gender_short}{orientation_suffix}",
+            value="{series}_{gender_short}{orientation_suffix}",
+            description=("{orientation} {series} {gender} Connector",),
+            reference="J",
+        ),
+    ),
 }
 
 CATEGORY_FAMILIES: dict[str, str] = {
@@ -317,7 +359,10 @@ CATEGORY_FAMILIES: dict[str, str] = {
     "LED Indication - Discrete": "indicator_led",
     "Crystals": "crystal",
     "USB, DVI, HDMI Connector Assemblies": "usb_c_socket",
+    "Power Connectors": "xt_connector",
 }
+
+FALLBACK_FAMILIES: tuple[str, ...] = ("xt_connector",)
 
 
 def family_format(family: str) -> FamilyFormat:
@@ -340,7 +385,7 @@ def render(family: str, template: str, variables: Variables) -> str:
         ConfigError: if the template names a variable that the family does not have.
     """
     try:
-        return template.format(**variables).strip()
+        return " ".join(template.format(**variables).split())
     except KeyError as err:
         raise ConfigError(
             f"partsmith.toml: part family {family} has no variable {err}; "
@@ -359,19 +404,32 @@ def part_variables(part: LCSCPart) -> Variables:
     }
 
 
+def _match_family(part: LCSCPart) -> tuple[str, Variables] | None:
+    candidates: list[str] = []
+    if primary := CATEGORY_FAMILIES.get(part.category):
+        candidates.append(primary)
+    for fallback in FALLBACK_FAMILIES:
+        if fallback not in candidates:
+            candidates.append(fallback)
+    for family in candidates:
+        try:
+            return family, FAMILIES[family].variables(part)
+        except UnsupportedPart:
+            continue
+    return None
+
+
 def suggest_for_part(part: LCSCPart) -> PartSuggestion | None:
     """Return the family suggestion for a part, or None if no family template fits its data.
 
     Raises:
         ConfigError: if a configured family format is invalid.
     """
-    family = CATEGORY_FAMILIES.get(part.category)
-    if family is None:
+    matched = _match_family(part)
+    if matched is None:
         return None
-    try:
-        variables = part_variables(part) | FAMILIES[family].variables(part)
-    except UnsupportedPart:
-        return None
+    family, family_vars = matched
+    variables = part_variables(part) | family_vars
     fmt = family_format(family)
     parts = (render(family, template, variables) for template in fmt.description)
     return PartSuggestion(
@@ -379,4 +437,5 @@ def suggest_for_part(part: LCSCPart) -> PartSuggestion | None:
         value=render(family, fmt.value, variables),
         description=", ".join(part for part in parts if part),
         reference=render(family, fmt.reference, variables),
+        package=family_vars.get("package", ""),
     )
