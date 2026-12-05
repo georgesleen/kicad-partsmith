@@ -356,10 +356,15 @@ def build_initial_plan(
         if import_footprint
         else None
     )
+    model_prompt = (
+        "Copy KiCad stock 3D models into repo"
+        if footprint_link.mode == "stock"
+        else "Import 3D models"
+    )
     import_3d = import_footprint and resolve_import_flag(
         explicit=False if args.no_3d else None,
         ui=ui,
-        prompt="Import 3D models",
+        prompt=model_prompt,
         default=True,
     )
     models_dir = (
