@@ -30,6 +30,7 @@ class FieldNames:
     mpn: str = "MPN"
     lcsc_id: str = "LCSC ID"
     package: str = "Package"
+    jlcpcb_part_class: str = "JLCPCB Part Class"
     validation_override: str = "Field Validation Override"
     spice_warning_override: str = "SPICE Warning Override"
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import sys
 from collections.abc import Callable
 
-from . import kicad_setup, libraries_md, scaffold, validation
+from . import jlc_sync, kicad_setup, libraries_md, scaffold, validation
 from .cli import parse_args
 from .config import ConfigError
 from .errors import ImportErrorWithExitCode
@@ -34,6 +34,10 @@ COMMANDS: dict[str, tuple[Callable[[list[str]], int], str]] = {
     "validate": (validation.main, "check symbol fields against the library conventions"),
     "setup": (kicad_setup.main, "register the libraries and path variables in KiCad"),
     "libraries-md": (libraries_md.main, "regenerate the symbol index"),
+    "jlc-sync": (
+        jlc_sync.main,
+        "sync JLCPCB Basic/Extended annotations on symbols with LCSC IDs",
+    ),
 }
 
 

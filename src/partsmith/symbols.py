@@ -18,6 +18,36 @@ from .validation import check_files
 SYMBOL_START = re.compile(r'\(symbol "([^"]+)"')
 PROPERTY_INLINE_START = re.compile(r'\(property "([^"]+)" "([^"]*)"')
 QUOTED_STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
+JLC_DESCRIPTION_TAG = re.compile(r"(?:,\s*)?JLC (?:Basic|Extended)\s*$", re.IGNORECASE)
+
+
+def tag_description_jlcpcb(description: str, jlcpcb_part_class: str | None) -> str:
+    """Return *description* with a canonical ``, JLC Basic`` / ``, JLC Extended`` suffix.
+
+    Existing trailing ``JLC Basic`` / ``JLC Extended`` tags are stripped first so the
+    operation is idempotent. If *jlcpcb_part_class* is not ``"Basic"`` or ``"Extended"``,
+    the description is returned unchanged.
+    """
+    if jlcpcb_part_class not in {"Basic", "Extended"}:
+        return description
+    cleaned = JLC_DESCRIPTION_TAG.sub("", description).rstrip(" ,")
+    tag = f"JLC {jlcpcb_part_class}"
+    return f"{cleaned}, {tag}" if cleaned else tag
+
+
+def apply_jlcpcb_class(symbol_block: str, jlcpcb_part_class: str | None) -> str:
+    """Upsert ``JLCPCB Part Class`` (hidden) and tag ``Description`` on *symbol_block*."""
+    if jlcpcb_part_class not in {"Basic", "Extended"}:
+        return symbol_block
+    names = get_config().fields
+    properties = parse_symbol_properties(symbol_block)
+    current_desc = get_first_property_value(properties, "Description")
+    tagged_desc = tag_description_jlcpcb(current_desc, jlcpcb_part_class)
+    updated = symbol_block
+    if tagged_desc != current_desc:
+        updated = set_property_value(updated, "Description", tagged_desc)
+    updated = upsert_property(updated, names.jlcpcb_part_class, jlcpcb_part_class, hidden=True)
+    return updated
 
 
 @dataclass
@@ -158,6 +188,7 @@ def prepare_symbol_block(
     spice_warning_override: str,
     value: str = "",
     reference: str = "",
+    jlcpcb_part_class: str = "",
 ) -> str:
     updated = symbol_block
     names = get_config().fields
@@ -169,7 +200,8 @@ def prepare_symbol_block(
     updated = delete_property(updated, "Mfr. Part #")
     updated = upsert_property(updated, "Footprint", footprint_ref, hidden=True)
     updated = upsert_property(updated, "Datasheet", datasheet or "~", hidden=True)
-    updated = upsert_property(updated, "Description", description, hidden=True)
+    tagged_description = tag_description_jlcpcb(description, jlcpcb_part_class or None)
+    updated = upsert_property(updated, "Description", tagged_description, hidden=True)
     if manufacturer:
         updated = upsert_property(updated, names.manufacturer, manufacturer, hidden=True)
     if mpn:
@@ -177,6 +209,8 @@ def prepare_symbol_block(
     updated = upsert_property(updated, names.lcsc_id, lcsc_id, hidden=True)
     if package:
         updated = upsert_property(updated, names.package, package, hidden=True)
+    if jlcpcb_part_class in {"Basic", "Extended"}:
+        updated = upsert_property(updated, names.jlcpcb_part_class, jlcpcb_part_class, hidden=True)
     if validation_override:
         updated = upsert_property(
             updated, names.validation_override, validation_override, hidden=True

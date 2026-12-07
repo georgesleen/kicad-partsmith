@@ -844,6 +844,7 @@ def apply_import_plan(
             spice_warning_override=plan.spice_warning_override,
             value=plan.value,
             reference=plan.reference,
+            jlcpcb_part_class=((plan.part.jlcpcb_part_type or "") if plan.part is not None else ""),
         )
         rendered_symbol_library = render_symbol_library_update(
             symbol_library_path=symbol_target,

@@ -20,6 +20,8 @@ from .symbols import (
     parse_symbol_properties,
     parse_top_level_symbols,
     render_symbol_library_update,
+    tag_description_jlcpcb,
+    upsert_property,
     validate_symbol_library_text,
 )
 from .types import LcscId
@@ -199,7 +201,12 @@ def build_derived_symbol_block(
 
     parts.append("\t\t(embedded_fonts no)\n")
     parts.append("\t)\n")
-    return "".join(parts)
+    result = "".join(parts)
+    existing_names = {prop.name for prop in base_properties}
+    for key, val in overrides.items():
+        if key not in existing_names:
+            result = upsert_property(result, key, val, hidden=True)
+    return result
 
 
 def update_base_symbol_block(
@@ -226,7 +233,12 @@ def update_base_symbol_block(
         out.append(prop_text)
         cursor = prop.end
     out.extend(base_lines[cursor:])
-    return "".join(out)
+    result = "".join(out)
+    existing_names = {prop.name for prop in base_properties}
+    for key, val in overrides.items():
+        if key not in existing_names:
+            result = upsert_property(result, key, val, hidden=True)
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -355,15 +367,18 @@ def build_passive_plan(
 
 def apply_passive_plan(plan: PassivePlan, *, overwrite: bool = False) -> None:
     names = get_config().fields
+    jlc_class = plan.part.jlcpcb_part_type
     overrides: dict[str, str] = {
         "Value": plan.value,
         "Datasheet": plan.datasheet or "~",
-        "Description": plan.description,
+        "Description": tag_description_jlcpcb(plan.description, jlc_class),
         names.manufacturer: plan.manufacturer,
         names.mpn: plan.mpn,
         names.lcsc_id: plan.lcsc_id,
         names.package: plan.package,
     }
+    if jlc_class in {"Basic", "Extended"}:
+        overrides[names.jlcpcb_part_class] = jlc_class
     if plan.spice_warning_override:
         overrides[names.spice_warning_override] = plan.spice_warning_override
 
