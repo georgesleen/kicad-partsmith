@@ -202,6 +202,33 @@ def build_derived_symbol_block(
     return "".join(parts)
 
 
+def update_base_symbol_block(
+    base_symbol: SymbolBlock,
+    overrides: dict[str, str],
+) -> str:
+    """Update property values of *base_symbol* in place, preserving graphics and pins."""
+    base_properties = parse_symbol_properties(base_symbol.text)
+    base_lines = base_symbol.text.splitlines(keepends=True)
+
+    out: list[str] = []
+    cursor = 0
+    for prop in base_properties:
+        out.extend(base_lines[cursor : prop.start])
+        prop_text = "".join(base_lines[prop.start : prop.end])
+        if prop.name in overrides:
+            new_value = escape_kicad_string(overrides[prop.name])
+            prop_text = re.sub(
+                r'(\(property\s+"[^"]*"\s+)"(?:[^"\\]|\\.)*"',
+                rf'\1"{new_value}"',
+                prop_text,
+                count=1,
+            )
+        out.append(prop_text)
+        cursor = prop.end
+    out.extend(base_lines[cursor:])
+    return "".join(out)
+
+
 # ---------------------------------------------------------------------------
 # Plan dataclass
 # ---------------------------------------------------------------------------
@@ -340,15 +367,21 @@ def apply_passive_plan(plan: PassivePlan, *, overwrite: bool = False) -> None:
     if plan.spice_warning_override:
         overrides[names.spice_warning_override] = plan.spice_warning_override
 
-    derived_block = build_derived_symbol_block(
-        base_symbol=plan.base_symbol,
-        new_name=plan.symbol_name,
-        overrides=overrides,
-    )
+    if plan.symbol_name == plan.base_symbol.name:
+        symbol_block = update_base_symbol_block(
+            base_symbol=plan.base_symbol,
+            overrides=overrides,
+        )
+    else:
+        symbol_block = build_derived_symbol_block(
+            base_symbol=plan.base_symbol,
+            new_name=plan.symbol_name,
+            overrides=overrides,
+        )
     rendered = render_symbol_library_update(
         symbol_library_path=plan.library_path,
         symbol_name=plan.symbol_name,
-        symbol_block=derived_block,
+        symbol_block=symbol_block,
         overwrite=overwrite,
     )
     validate_symbol_library_text(
@@ -380,7 +413,24 @@ def parse_passive_args(argv: list[str]) -> argparse.Namespace:
         action="store_true",
         help="Fail instead of prompting for missing values",
     )
+    parser.add_argument(
+        "--basic-only",
+        action="store_true",
+        help="Reject parts that are not in-stock JLCPCB Basic parts",
+    )
     return parser.parse_args(argv)
+
+
+def _format_jlcpcb_status(part: LCSCPart) -> str | None:
+    parts: list[str] = []
+    if part.jlcpcb_part_type is not None:
+        if part.jlcpcb_part_type == "Extended":
+            parts.append("Extended ($3 feeder fee)")
+        else:
+            parts.append(part.jlcpcb_part_type)
+    if part.stock is not None:
+        parts.append(f"{part.stock:,} in stock")
+    return ", ".join(parts) if parts else None
 
 
 def run_passive_creator(argv: list[str] | None = None) -> int:
@@ -419,20 +469,47 @@ def run_passive_creator(argv: list[str] | None = None) -> int:
             # --- summary ---
             print()
             print("Import summary:")
-            print(f"  Symbol:       {plan.symbol_name} (extends {plan.base_symbol.name})")
+            if plan.symbol_name == plan.base_symbol.name:
+                print(f"  Symbol:       {plan.symbol_name} (updates base symbol)")
+            else:
+                print(f"  Symbol:       {plan.symbol_name} (extends {plan.base_symbol.name})")
             print(f"  Library:      {plan.library_name}")
             print(f"  Value:        {plan.value}")
             print(f"  Manufacturer: {plan.manufacturer}")
             print(f"  MPN:          {plan.mpn}")
             print(f"  LCSC ID:      {plan.lcsc_id}")
+            jlc_status = _format_jlcpcb_status(plan.part)
+            if jlc_status:
+                print(f"  JLCPCB:       {jlc_status}")
             print(f"  Datasheet:    {plan.datasheet or '~'}")
             print(f"  Description:  {plan.description}")
             print(f"  Package:      {plan.package}")
             if plan.spice_warning_override:
                 print(f"  SPICE Override: {plan.spice_warning_override}")
+
+            is_extended = plan.part.jlcpcb_part_type == "Extended"
+            is_oos = plan.part.stock == 0
+            if is_extended:
+                print(
+                    f"  Warning:      {plan.lcsc_id} is a JLCPCB Extended part "
+                    "($3 feeder fee); prefer a Basic part if available."
+                )
+            if is_oos:
+                print(f"  Warning:      {plan.lcsc_id} is currently OUT OF STOCK.")
             print()
 
-            if interactive and not prompt_yes_no("Proceed?", default=True):
+            if args.basic_only and (plan.part.jlcpcb_part_type != "Basic" or is_oos):
+                print(
+                    f"Error: {plan.lcsc_id} rejected by --basic-only "
+                    f"(status: {jlc_status or 'unknown'})",
+                    file=sys.stderr,
+                )
+                if not interactive:
+                    return 1
+                continue
+
+            proceed_default = not (is_extended or is_oos)
+            if interactive and not prompt_yes_no("Proceed?", default=proceed_default):
                 continue
 
             try:

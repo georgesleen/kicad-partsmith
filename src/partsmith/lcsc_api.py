@@ -12,6 +12,7 @@ from .errors import ImportErrorWithExitCode
 from .types import LcscId
 
 LCSC_API_URL = "https://wmsc.lcsc.com/ftps/wm/product/detail"
+JLCPCB_DETAIL_URL = "https://cart.jlcpcb.com/shoppingCart/smtGood/getComponentDetail"
 
 
 @dataclass
@@ -25,10 +26,43 @@ class LCSCPart:
     category: str
     parent_category: str
     attributes: dict[str, str] = field(default_factory=dict)
+    stock: int | None = None
+    jlcpcb_part_type: str | None = None
+
+
+def parse_jlcpcb_info(body: dict[str, Any]) -> tuple[str | None, int | None]:
+    """Extract (jlcpcb_part_type, stock) from a JLCPCB component-detail response."""
+    data = body.get("data")
+    if not isinstance(data, dict):
+        return None, None
+    raw_type = data.get("componentLibraryType")
+    part_type: str | None = None
+    if raw_type == "base":
+        part_type = "Basic"
+    elif raw_type == "expand":
+        part_type = "Extended"
+    raw_stock = data.get("stockCount")
+    stock = raw_stock if isinstance(raw_stock, int) and not isinstance(raw_stock, bool) else None
+    return part_type, stock
+
+
+def fetch_jlcpcb_info(lcsc_id: LcscId) -> tuple[str | None, int | None]:
+    """Best-effort lookup of JLCPCB Basic/Extended classification and stock."""
+    url = f"{JLCPCB_DETAIL_URL}?componentCode={lcsc_id}"
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": "kicad-partsmith/0.1"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            body = json.loads(resp.read())
+    except (urllib.error.URLError, TimeoutError, ValueError):
+        return None, None
+    return parse_jlcpcb_info(body)
 
 
 def fetch_part(lcsc_id: LcscId) -> LCSCPart:
-    """Fetch part details from the LCSC product API."""
+    """Fetch part details from the LCSC product API (and JLCPCB Basic/stock info)."""
     url = f"{LCSC_API_URL}?productCode={lcsc_id}"
     req = urllib.request.Request(
         url,
@@ -41,7 +75,12 @@ def fetch_part(lcsc_id: LcscId) -> LCSCPart:
         raise ImportErrorWithExitCode(
             f"failed to fetch {lcsc_id} from LCSC: {err}", exit_code=2
         ) from err
-    return parse_part(lcsc_id, body)
+    part = parse_part(lcsc_id, body)
+    part_type, jlc_stock = fetch_jlcpcb_info(lcsc_id)
+    part.jlcpcb_part_type = part_type
+    if jlc_stock is not None:
+        part.stock = jlc_stock
+    return part
 
 
 def parse_part(lcsc_id: LcscId, body: dict[str, Any]) -> LCSCPart:
@@ -63,6 +102,9 @@ def parse_part(lcsc_id: LcscId, body: dict[str, Any]) -> LCSCPart:
         value = result.get(key)
         return value if isinstance(value, str) else ""
 
+    raw_stock = result.get("stockNumber")
+    stock = raw_stock if isinstance(raw_stock, int) and not isinstance(raw_stock, bool) else None
+
     return LCSCPart(
         lcsc_id=lcsc_id,
         manufacturer=text("brandNameEn"),
@@ -73,4 +115,5 @@ def parse_part(lcsc_id: LcscId, body: dict[str, Any]) -> LCSCPart:
         category=text("catalogName"),
         parent_category=text("parentCatalogName"),
         attributes=attributes,
+        stock=stock,
     )

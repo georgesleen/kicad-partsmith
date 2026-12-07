@@ -15,6 +15,7 @@ from partsmith.passive_creator import (
     normalize_resistance,
     normalize_value,
     run_passive_creator,
+    update_base_symbol_block,
 )
 from partsmith.symbols import SymbolBlock
 
@@ -263,3 +264,78 @@ def test_run_passive_creator_rejects_numeric_lcsc_id(
     captured = capsys.readouterr()
     assert exit_code == 1
     assert "Error:" in captured.err
+
+
+def test_update_base_symbol_block_preserves_graphics_without_self_extends() -> None:
+    base_text = (
+        '\t(symbol "R_0402_1k"\n'
+        '\t\t(property "Reference" "R"\n'
+        "\t\t\t(at 0 0 0)\n"
+        "\t\t)\n"
+        '\t\t(property "LCSC ID" "C2906899"\n'
+        "\t\t\t(at 0 0 0)\n"
+        "\t\t)\n"
+        '\t\t(symbol "R_0402_1k_0_1"\n'
+        "\t\t\t(polyline (pts (xy 0 1) (xy 0 -1)))\n"
+        "\t\t)\n"
+        "\t)\n"
+    )
+    base = SymbolBlock(name="R_0402_1k", start=0, end=0, text=base_text)
+    updated = update_base_symbol_block(base, {"LCSC ID": "C11702"})
+    assert "(extends " not in updated
+    assert '"LCSC ID" "C11702"' in updated
+    assert '(symbol "R_0402_1k_0_1"' in updated
+
+
+def test_basic_only_rejects_extended_and_out_of_stock(
+    monkeypatch: pytest.MonkeyPatch,
+    repo: object,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    from partsmith.config import LibraryConfig
+
+    assert isinstance(repo, LibraryConfig)
+    lib_path = repo.repo_root / "symbols" / "GS_Resistor_0603.kicad_sym"
+    lib_path.write_text(
+        "(kicad_symbol_lib (version 20241209) (generator test)\n"
+        '\t(symbol "R_0603_5.1k"\n'
+        '\t\t(property "Reference" "R" (at 0 0 0))\n'
+        '\t\t(property "Value" "5.1k" (at 0 0 0))\n'
+        '\t\t(property "Datasheet" "~" (at 0 0 0))\n'
+        '\t\t(property "Description" "5.1k" (at 0 0 0))\n'
+        '\t\t(property "Manufacturer" "UNI-ROYAL" (at 0 0 0))\n'
+        '\t\t(property "MPN" "0603WAF5101T5E" (at 0 0 0))\n'
+        '\t\t(property "LCSC ID" "C23186" (at 0 0 0))\n'
+        '\t\t(property "Package" "0603" (at 0 0 0))\n'
+        "\t)\n"
+        ")\n",
+        encoding="utf-8",
+    )
+
+    extended_part = _make_part(
+        lcsc_id="C23263",
+        package="0603",
+        attributes={"Resistance": "910kΩ"},
+        stock=50000,
+        jlcpcb_part_type="Extended",
+    )
+    monkeypatch.setattr("partsmith.passive_creator.fetch_part", lambda _cid: extended_part)
+    rc = run_passive_creator(["--non-interactive", "--basic-only", "C23263"])
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert "Extended ($3 feeder fee)" in captured.out
+    assert "rejected by --basic-only" in captured.err
+
+    oos_basic = _make_part(
+        lcsc_id="C23196",
+        package="0603",
+        attributes={"Resistance": "51kΩ"},
+        stock=0,
+        jlcpcb_part_type="Basic",
+    )
+    monkeypatch.setattr("partsmith.passive_creator.fetch_part", lambda _cid: oos_basic)
+    rc = run_passive_creator(["--non-interactive", "--basic-only", "C23196"])
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert "OUT OF STOCK" in captured.out
+    assert "rejected by --basic-only" in captured.err
