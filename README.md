@@ -51,6 +51,7 @@ Libraries get names such as `ACME_Connectors`. The KiCad path variables are
 | `partsmith setup` | Register the libraries and path variables in KiCad |
 | `partsmith libraries-md` | Regenerate `LIBRARIES.md`, the symbol index |
 | `partsmith sym` | Build a symbol from a TOML spec, then show, check, or render it |
+| `partsmith fp` | Check or fix footprints against the footprint style |
 
 `partsmith <command> --help` lists the options of a command. `partsmith`
 reads `partsmith.toml` from the current directory or the nearest directory
@@ -101,6 +102,26 @@ pins, pin ends off the grid, overlapping visible pins, and an off-center
 body. `partsmith sym show` lists fields and pins, and `partsmith sym render
 -o FILE.png` draws the symbol.
 
+## Footprint style
+
+`partsmith fp check` reports footprints that break the rules in
+`[tool.partsmith.footprint]`. `partsmith fp fix` changes them to follow the
+rules, then saves them through `kicad-cli` so that the files stay in KiCad's
+own form. Both commands take footprint files or `.pretty` directories; with no
+arguments they cover the whole library. Every rule is off until you set it.
+
+- `text_size` sets the Reference and Value text. The `${REFERENCE}` text on
+  the fabrication layer takes the same size unless the body is too small for
+  it; then it takes the largest size that fits.
+- `text_thickness` sets the stroke at `text_size`. Smaller text keeps the same
+  ratio.
+- `pin1_marker` is `"arrow"` or `"dot"`. A footprint with three or more pad
+  numbers needs one at pin 1. `fp fix` replaces a marker of the other kind
+  and places the new marker beside pad 1, clear of all copper. A hollow
+  triangle that points at pad 1 counts as an arrow.
+
+`partsmith fp render FOOTPRINT -o OUT.png` draws a footprint for review.
+
 ## Configuration
 
 `partsmith.toml` holds the conventions of one library. Only
@@ -137,6 +158,13 @@ library_prefix = "ACME"
 # value = "USB_C_Socket_{capability_short}"
 # description = ["USB Type-C receptacle", "{capability}", "{contacts} contacts", "{mounting}"]
 # reference = "J"
+
+# Footprint rules for partsmith fp. Each rule is off until set.
+[tool.partsmith.footprint]
+# text_size = 0.6
+# text_thickness = 0.15
+# pin1_marker = "arrow"
+# exclude = ["ACME_Logos.pretty/*"]
 ```
 
 Each family has its own variables. All families also have `mpn`,

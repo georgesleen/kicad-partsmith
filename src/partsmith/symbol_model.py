@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass, field
 from enum import StrEnum
 
@@ -97,3 +98,8 @@ class Field:
     name: str
     value: str
     hidden: bool = True
+
+
+def natural_number_key(number: str) -> tuple[int, str]:
+    """Return a sort key that orders numeric pin or pad numbers first, by value."""
+    return (int(number), "") if number.isdigit() else (sys.maxsize, number)

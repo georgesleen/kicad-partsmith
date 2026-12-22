@@ -8,7 +8,6 @@ number with a ``#`` prefix (``"#59"``).
 from __future__ import annotations
 
 import math
-import sys
 import tomllib
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
@@ -24,6 +23,7 @@ from .symbol_model import (
     Point,
     Rectangle,
     Side,
+    natural_number_key,
 )
 
 PITCH = 2.54
@@ -223,7 +223,7 @@ def place_pins(pins: list[Pin], layout: Layout) -> tuple[list[Pin], Rectangle]:
     )
     _check_on_grid("height", half_height, layout.pitch)
     half_width = layout.width / 2
-    remaining = sorted(pins, key=lambda pin: _natural_key(pin.number))
+    remaining = sorted(pins, key=lambda pin: natural_number_key(pin.number))
     placed: list[Pin] = []
     for side, entries in layout.sides.items():
         half_extent = half_height if side in _VERTICAL_SIDES else half_width
@@ -313,10 +313,6 @@ def _matches(pin: Pin, ref: str) -> bool:
     if ref.startswith(_NUMBER_PREFIX):
         return pin.number == ref.removeprefix(_NUMBER_PREFIX)
     return pin.name == ref
-
-
-def _natural_key(number: str) -> tuple[int, str]:
-    return (int(number), "") if number.isdigit() else (sys.maxsize, number)
 
 
 def _check_on_grid(name: str, half: float, pitch: float) -> None:

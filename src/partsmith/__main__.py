@@ -5,7 +5,15 @@ from __future__ import annotations
 import sys
 from collections.abc import Callable
 
-from . import jlc_sync, kicad_setup, libraries_md, scaffold, symbol_editor, validation
+from . import (
+    footprint_style,
+    jlc_sync,
+    kicad_setup,
+    libraries_md,
+    scaffold,
+    symbol_editor,
+    validation,
+)
 from .cli import parse_args
 from .config import ConfigError
 from .errors import ImportErrorWithExitCode
@@ -32,6 +40,7 @@ COMMANDS: dict[str, tuple[Callable[[list[str]], int], str]] = {
     "import": (import_command, "import a part from LCSC through EasyEDA"),
     "passive": (run_passive_creator, "add a derived passive symbol from an LCSC ID"),
     "sym": (symbol_editor.main, "build symbols from TOML specs, then show, check, or render them"),
+    "fp": (footprint_style.main, "check or fix footprints against the footprint style"),
     "validate": (validation.main, "check symbol fields against the library conventions"),
     "setup": (kicad_setup.main, "register the libraries and path variables in KiCad"),
     "libraries-md": (libraries_md.main, "regenerate the symbol index"),

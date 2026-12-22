@@ -8,6 +8,8 @@ from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import TypedDict
 
+from .footprint_model import Pin1Marker
+
 
 class ConfigError(ValueError):
     """An invalid ``partsmith.toml`` setting."""
@@ -38,6 +40,25 @@ class FieldNames:
     def procurement(self) -> tuple[str, ...]:
         """Fields that every BOM symbol must have, hidden."""
         return (self.manufacturer, self.mpn, self.lcsc_id, self.package)
+
+
+@dataclass(frozen=True)
+class FootprintStyle:
+    """Footprint conventions that ``partsmith fp`` checks and fixes; an unset rule is off.
+
+    ``text_size`` and ``text_thickness`` are in millimetres. ``exclude`` holds glob
+    patterns relative to the footprint directory.
+    """
+
+    text_size: float | None = None
+    text_thickness: float | None = None
+    pin1_marker: Pin1Marker | None = None
+    exclude: tuple[str, ...] = ()
+
+    @property
+    def any_rule(self) -> bool:
+        """Whether at least one rule is on."""
+        return self.text_size is not None or self.pin1_marker is not None
 
 
 @dataclass(frozen=True)
@@ -83,6 +104,7 @@ class LibraryConfig:
     library_descriptions: dict[str, str] = field(default_factory=dict)
     description_words: dict[str, str] = field(default_factory=dict)
     family_formats: dict[str, FamilyFormatOverride] = field(default_factory=dict)
+    footprint_style: FootprintStyle = field(default_factory=FootprintStyle)
 
     @property
     def symbol_path(self) -> Path:
@@ -239,6 +261,7 @@ _TABLE_KEYS = (
     "library_descriptions",
     "description_words",
     "families",
+    "footprint",
 )
 
 
@@ -315,6 +338,35 @@ def _family_format(family: str, raw: dict[str, object] | None) -> FamilyFormatOv
     return override
 
 
+def _footprint_style(raw: dict[str, object] | None) -> FootprintStyle:
+    table = "[tool.partsmith.footprint]"
+    raw = raw or {}
+    _reject_unknown(table, raw, {"text_size", "text_thickness", "pin1_marker", "exclude"})
+    sizes: dict[str, float | None] = {}
+    for key in ("text_size", "text_thickness"):
+        value = raw.get(key)
+        if value is not None and (
+            isinstance(value, bool) or not isinstance(value, int | float) or value <= 0
+        ):
+            raise ConfigError(f"partsmith.toml: {table} {key} must be a positive number")
+        sizes[key] = None if value is None else float(value)
+    if sizes["text_thickness"] is not None and sizes["text_size"] is None:
+        raise ConfigError(f"partsmith.toml: {table} text_thickness needs text_size")
+    marker = raw.get("pin1_marker")
+    if marker is not None and (not isinstance(marker, str) or marker not in set(Pin1Marker)):
+        choices = ", ".join(repr(str(kind)) for kind in Pin1Marker)
+        raise ConfigError(f"partsmith.toml: {table} pin1_marker must be one of {choices}")
+    exclude = raw.get("exclude", [])
+    if not isinstance(exclude, list) or not all(isinstance(item, str) for item in exclude):
+        raise ConfigError(f"partsmith.toml: {table} exclude must be a list of strings")
+    return FootprintStyle(
+        text_size=sizes["text_size"],
+        text_thickness=sizes["text_thickness"],
+        pin1_marker=None if marker is None else Pin1Marker(str(marker)),
+        exclude=tuple(exclude),
+    )
+
+
 def _config_from_dict(repo_root: Path, raw: dict[str, object]) -> LibraryConfig:
     _reject_unknown("[tool.partsmith]", raw, {*_STRING_KEYS, *_TABLE_KEYS})
     if "library_prefix" not in raw:
@@ -353,4 +405,5 @@ def _config_from_dict(repo_root: Path, raw: dict[str, object]) -> LibraryConfig:
         family_formats={
             family: _family_format(family, _get_table(families, family)) for family in families
         },
+        footprint_style=_footprint_style(_get_table(raw, "footprint")),
     )
