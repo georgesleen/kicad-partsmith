@@ -127,12 +127,23 @@
 		(remove_unused_layers no)
 		(uuid "00000000-0000-0000-0000-000000000032")
 	)
-	(pad "3" thru_hole circle
+	(pad "3" smd custom
 		(at 2.54 0)
-		(size 1.7 1.7)
-		(drill 1)
-		(layers "*.Cu" "*.Mask")
-		(remove_unused_layers no)
+		(size 0.2 0.2)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(options
+			(clearance outline)
+			(anchor circle)
+		)
+		(primitives
+			(gr_poly
+				(pts
+					(xy -0.5 -0.8) (xy 0.5 -0.8) (xy 0.5 0.8) (xy -0.5 0.8)
+				)
+				(width 0)
+				(fill yes)
+			)
+		)
 		(uuid "00000000-0000-0000-0000-000000000033")
 	)
 	(embedded_fonts no)

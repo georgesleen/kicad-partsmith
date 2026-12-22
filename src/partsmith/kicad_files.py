@@ -32,7 +32,6 @@ from askiff.common import (
 from askiff.common_pcb import Layer
 from askiff.footprint import FootprintFile, FpProperty
 from askiff.fp_pad import Pad as KicadPad
-from askiff.fp_pad import PadShapeCustom
 from askiff.gritems import (
     FillStylePCBEnum,
     FillStyleSymBackground,
@@ -499,12 +498,11 @@ def _pad_box(pad: KicadPad) -> Box:
         Point(half_x, half_y),
         Point(-half_x, half_y),
     ]
-    if isinstance(pad.shape, PadShapeCustom):
-        for primitive in pad.shape.primitives:
-            box = _shape_box(primitive)
-            if box is not None:
-                local += [Point(box.left, box.top), Point(box.right, box.bottom)]
-                local += [Point(box.left, box.bottom), Point(box.right, box.top)]
+    for primitive in getattr(pad.shape, "primitives", None) or []:
+        box = _shape_box(primitive)
+        if box is not None:
+            local += [Point(box.left, box.top), Point(box.right, box.bottom)]
+            local += [Point(box.left, box.bottom), Point(box.right, box.top)]
     angle = math.radians(pad.position.angle or 0.0)
     cos, sin = math.cos(angle), math.sin(angle)
     return Box.around(

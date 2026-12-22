@@ -222,3 +222,8 @@ def test_fix_keeps_a_correct_arrow_and_drops_the_extra_dot(tmp_path: Path) -> No
     assert fix_footprint(footprint, STYLE) == ["removed pin-1 dot"]
     (arrow,) = pin_one_markers(footprint)
     assert len(arrow.items) == 3
+
+
+def test_a_custom_pad_box_covers_its_primitives() -> None:
+    pads = {item.number: item for item in Footprint.load(HEADER).pads()}
+    assert pads["3"].box == Box(2.04, -0.8, 3.04, 0.8)
