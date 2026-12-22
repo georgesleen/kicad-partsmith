@@ -110,10 +110,12 @@ class Pin1Marker(StrEnum):
 class Marker:
     """A possible pin-1 marker on the front silkscreen.
 
-    ``items`` holds the UUIDs of the drawing items that form it.
+    ``corners`` holds a triangle's corners and is empty for a dot. ``items`` holds the
+    UUIDs of the drawing items that form the marker.
     """
 
     kind: Pin1Marker
     box: Box
     filled: bool
     items: frozenset[str]
+    corners: tuple[Point, ...] = ()

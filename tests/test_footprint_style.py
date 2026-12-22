@@ -14,7 +14,7 @@ from partsmith.config import (
     reset_config,
     set_config,
 )
-from partsmith.footprint_model import Box, Pad, Pin1Marker, TextRole
+from partsmith.footprint_model import Box, Marker, Pad, Pin1Marker, TextRole
 from partsmith.footprint_style import (
     ARROW_LENGTH,
     SILK_TO_COPPER,
@@ -24,10 +24,12 @@ from partsmith.footprint_style import (
     fix_footprint,
     footprint_files,
     main,
+    marked_pad,
     marker_shape,
     pin_one_markers,
 )
 from partsmith.kicad_files import Footprint
+from partsmith.symbol_model import Point
 
 FIXTURES = Path(__file__).parent / "fixtures"
 SWITCH = FIXTURES / "symbol_editor" / "switch.kicad_mod"
@@ -204,3 +206,19 @@ def test_fix_upgrades_and_fixes_a_legacy_footprint(library: Path) -> None:
     assert main(["fix", str(legacy)]) == 0
     assert check_footprint(Footprint.load(legacy), STYLE) == []
     assert main(["check", str(legacy)]) == 0
+
+
+def test_a_corner_arrow_marks_the_pad_it_points_at() -> None:
+    # KiCad's QFN-16 arrow sits at the body corner, nearer pad 16 than pad 1.
+    pads = [pad("1", -1.4625, -0.75, 0.825, 0.25), pad("16", -0.75, -1.4625, 0.25, 0.825)]
+    corners = (Point(-1.61, -1.61), Point(-1.85, -1.94), Point(-1.37, -1.94))
+    arrow = Marker(Pin1Marker.ARROW, Box.around(list(corners)), True, frozenset(), corners)
+    assert marked_pad(pads, arrow) == pads[0]
+
+
+def test_fix_keeps_a_correct_arrow_and_drops_the_extra_dot(tmp_path: Path) -> None:
+    footprint = copy_of(HEADER, tmp_path)
+    footprint.add_dot(Point(-4.0, 1.0), 0.1, 0.12)
+    assert fix_footprint(footprint, STYLE) == ["removed pin-1 dot"]
+    (arrow,) = pin_one_markers(footprint)
+    assert len(arrow.items) == 3

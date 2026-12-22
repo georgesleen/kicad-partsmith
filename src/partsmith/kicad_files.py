@@ -526,9 +526,10 @@ def _marker(item: GrShapeFp) -> Marker | None:
     filled = getattr(item, "fill", None) not in (None, FillStylePCBEnum.NONE)
     items = frozenset({str(item.uuid)})
     if isinstance(item, GrPolyFp):
-        corners = {(point.x, point.y) for point in item.pts}
-        small = max(box.width, box.height) <= TRIANGLE_MAX_SIDE
-        return Marker(Pin1Marker.ARROW, box, filled, items) if len(corners) == 3 and small else None
+        corners = tuple(dict.fromkeys(Point(point.x, point.y) for point in item.pts))
+        if len(corners) != 3 or max(box.width, box.height) > TRIANGLE_MAX_SIDE:
+            return None
+        return Marker(Pin1Marker.ARROW, box, filled, items, corners)
     if isinstance(item, GrCircleFp):
         radius = math.dist((item.center.x, item.center.y), (item.end.x, item.end.y))
         return Marker(Pin1Marker.DOT, box, filled, items) if radius < DOT_MAX_RADIUS else None
@@ -564,7 +565,8 @@ def _line_triangles(lines: list[GrLineFp]) -> list[Marker]:
                     box = Box.around([Point(*a), Point(*b), Point(*c)]).inflated(
                         first.stroke.width / 2 if first.stroke else 0.0
                     )
-                    found[items] = Marker(Pin1Marker.ARROW, box, False, items)
+                    corners = (Point(*a), Point(*b), Point(*c))
+                    found[items] = Marker(Pin1Marker.ARROW, box, False, items, corners)
     return list(found.values())
 
 

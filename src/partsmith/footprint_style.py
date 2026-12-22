@@ -162,16 +162,7 @@ def fix_footprint(footprint: Footprint, style: FootprintStyle) -> list[str]:
             footprint.set_text_size(role, target.size, target.thickness)
             changes.append(f"{role} text set to {target.size} mm")
     if style.pin1_marker is not None and _marker_problems(footprint, style.pin1_marker):
-        markers = pin_one_markers(footprint)
-        removed = sorted({marker.kind for marker in markers})
-        footprint.remove_markers(markers)
-        shape = marker_shape(footprint.pads(), style.pin1_marker)
-        if style.pin1_marker is Pin1Marker.ARROW:
-            footprint.add_arrow(shape, MARKER_STROKE_WIDTH)
-        else:
-            footprint.add_dot(shape[0], DOT_RADIUS, MARKER_STROKE_WIDTH)
-        previous = f" (removed {', '.join(removed)})" if removed else ""
-        changes.append(f"placed pin-1 {style.pin1_marker}{previous}")
+        changes.append(_fix_marker(footprint, style.pin1_marker))
     return changes
 
 
@@ -293,8 +284,8 @@ def _render(path: Path, output: Path) -> int:
 def pin_one_markers(footprint: Footprint) -> list[Marker]:
     """Return the silkscreen markers that count as pin-1 markers.
 
-    Filled triangles and dots always count; a hollow triangle counts only when pad 1 is
-    the pad nearest to it, so connector artwork stays out.
+    Filled triangles and dots always count; a hollow triangle counts only when it points
+    at pad 1, so connector artwork stays out.
     """
     pads = footprint.pads()
     first = pin_one(pads)
@@ -303,12 +294,84 @@ def pin_one_markers(footprint: Footprint) -> list[Marker]:
         for marker in footprint.markers()
         if marker.filled
         or marker.kind is Pin1Marker.DOT
-        or (first is not None and _nearest_pad(pads, marker) == first)
+        or (first is not None and marked_pad(pads, marker) == first)
     ]
 
 
-def _nearest_pad(pads: list[Pad], marker: Marker) -> Pad | None:
+def marked_pad(pads: list[Pad], marker: Marker) -> Pad | None:
+    """Return the pad that ``marker`` marks.
+
+    An arrow marks the first pad its tip points at; a dot, or an arrow that points at
+    no pad, marks the nearest pad.
+    """
+    if len(marker.corners) == 3:
+        tip, direction = _arrow_axis(marker.corners)
+        hits = [
+            (distance, index)
+            for index, pad in enumerate(pads)
+            if (distance := _ray_distance(tip, direction, pad.box)) is not None
+        ]
+        if hits:
+            return pads[min(hits)[1]]
     return min(pads, key=lambda pad: pad.box.distance_to(marker.box.center), default=None)
+
+
+def _arrow_axis(corners: tuple[Point, ...]) -> tuple[Point, Point]:
+    """Return the tip of a triangle and the unit vector it points along.
+
+    The tip is the corner opposite the side whose length differs most from the others.
+    """
+    sides = [math.dist(_xy(corners[(i + 1) % 3]), _xy(corners[(i + 2) % 3])) for i in range(3)]
+    mean = sum(sides) / 3
+    tip_index = max(range(3), key=lambda i: abs(sides[i] - mean))
+    tip = corners[tip_index]
+    base = [corners[i] for i in range(3) if i != tip_index]
+    middle = Point((base[0].x + base[1].x) / 2, (base[0].y + base[1].y) / 2)
+    length = math.dist(_xy(tip), _xy(middle)) or 1.0
+    return tip, Point((tip.x - middle.x) / length, (tip.y - middle.y) / length)
+
+
+def _ray_distance(origin: Point, direction: Point, box: Box) -> float | None:
+    """Return how far along the ray from ``origin`` it enters ``box``, or None if it misses."""
+    near, far = 0.0, math.inf
+    for start, step, low, high in (
+        (origin.x, direction.x, box.left, box.right),
+        (origin.y, direction.y, box.top, box.bottom),
+    ):
+        if abs(step) < SIZE_TOLERANCE:
+            if not low <= start <= high:
+                return None
+            continue
+        enter, leave = sorted(((low - start) / step, (high - start) / step))
+        near, far = max(near, enter), min(far, leave)
+    return near if near <= far else None
+
+
+def _xy(point: Point) -> tuple[float, float]:
+    return (point.x, point.y)
+
+
+def _fix_marker(footprint: Footprint, kind: Pin1Marker) -> str:
+    """Keep a correct pin-1 marker, remove the rest, and place one if none is left."""
+    pads = footprint.pads()
+    first = pin_one(pads)
+    markers = pin_one_markers(footprint)
+    keep = [
+        marker
+        for marker in markers
+        if marker.kind is kind and first is not None and marked_pad(pads, marker) == first
+    ]
+    doomed = [marker for marker in markers if marker not in keep]
+    footprint.remove_markers(doomed)
+    removed = ", ".join(sorted({marker.kind for marker in doomed}))
+    if keep:
+        return f"removed pin-1 {removed}"
+    shape = marker_shape(pads, kind)
+    if kind is Pin1Marker.ARROW:
+        footprint.add_arrow(shape, MARKER_STROKE_WIDTH)
+    else:
+        footprint.add_dot(shape[0], DOT_RADIUS, MARKER_STROKE_WIDTH)
+    return f"placed pin-1 {kind}" + (f" (removed {removed})" if removed else "")
 
 
 def _marker_problems(footprint: Footprint, kind: Pin1Marker) -> list[str]:
@@ -324,9 +387,9 @@ def _marker_problems(footprint: Footprint, kind: Pin1Marker) -> list[str]:
         problems.append(f"no pin-1 {kind}")
     first = pin_one(pads)
     for marker in wanted:
-        nearest = _nearest_pad(pads, marker)
-        if first is not None and nearest is not None and nearest != first:
-            problems.append(f"pin-1 {kind} is nearest pad {nearest.number}, not {first.number}")
+        target = marked_pad(pads, marker)
+        if first is not None and target is not None and target != first:
+            problems.append(f"pin-1 {kind} marks pad {target.number}, not {first.number}")
     return problems
 
 
