@@ -61,6 +61,7 @@ from .footprint_model import Box, FootprintText, Marker, Pad, Pin1Marker, TextRo
 from .symbol_model import Alternate, ElectricalType, Field, Pin, Point, Rectangle
 
 TEXT_SIZE = 1.27
+KICAD_FIELD_PREFIX = "ki_"
 BODY_STROKE_WIDTH = 0.254
 _ASKIFF_DIR = askiff.__path__[0]
 SILKSCREEN = "F.SilkS"
@@ -159,14 +160,24 @@ class SymbolLibrary:
         ]
 
     def set_field(self, name: str, field: Field) -> None:
-        """Set ``field`` on symbol ``name``, adding it after the last field when new."""
+        """Set ``field`` on symbol ``name``; a new field goes before the ``ki_*`` fields."""
         symbol = self._symbol(name)
         for prop in symbol.properties:
             if prop.name == field.name:
                 prop.value = field.value
                 prop.hide = True if field.hidden else None
                 return
-        symbol.properties.append(
+        position = next(
+            (
+                index
+                for index, prop in enumerate(symbol.properties)
+                if prop.name.startswith(KICAD_FIELD_PREFIX)
+                and not field.name.startswith(KICAD_FIELD_PREFIX)
+            ),
+            len(symbol.properties),
+        )
+        symbol.properties.insert(
+            position,
             SymProperty(
                 name=field.name,
                 value=field.value,
@@ -175,7 +186,7 @@ class SymbolLibrary:
                 effects=_text_effects(),
                 show_name=False,
                 do_not_autoplace=False,
-            )
+            ),
         )
 
     def move_field(self, name: str, field_name: str, at: Point) -> None:

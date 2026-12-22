@@ -76,6 +76,12 @@ def test_set_field_updates_and_adds(library: SymbolLibrary) -> None:
     assert fields["New Field"] == Field("New Field", "x", hidden=True)
 
 
+def test_new_field_goes_before_the_kicad_fields(library: SymbolLibrary) -> None:
+    library.set_field(SWITCH, Field("New Field", "x"))
+    names = [field.name for field in reload(library).fields(SWITCH)]
+    assert names.index("New Field") < names.index("ki_keywords")
+
+
 def test_remove_field(library: SymbolLibrary) -> None:
     library.remove_field("NTC_0603_10k", "Note")
     assert "Note" not in {field.name for field in reload(library).fields("NTC_0603_10k")}
