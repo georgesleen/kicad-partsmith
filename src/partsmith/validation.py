@@ -340,13 +340,28 @@ def _render_messages(messages: dict[str, list[str]]) -> list[str]:
     return lines
 
 
+def parent_issues(symbols: list[Symbol]) -> dict[str, list[str]]:
+    """Issues with the ``extends`` parent of each derived symbol in one library, by symbol name."""
+    names = {symbol.name for symbol in symbols}
+    issues: dict[str, list[str]] = {}
+    for symbol in symbols:
+        if symbol.extends == symbol.name:
+            issues[symbol.name] = ["extends itself"]
+        elif symbol.extends is not None and symbol.extends not in names:
+            issues[symbol.name] = [f'extends "{symbol.extends}", which is not in this library']
+    return issues
+
+
 def check_files(files: list[Path]) -> ValidationReport:
     """Validate every top-level symbol in ``files``."""
     report = ValidationReport(file_count=len(files))
     for path in files:
-        for symbol in parse_symbol_file(path):
+        symbols = parse_symbol_file(path)
+        parents = parent_issues(symbols)
+        for symbol in symbols:
             report.symbol_count += 1
             issues, warnings = validate_symbol(symbol)
+            issues = [*parents.get(symbol.name, []), *issues]
             if issues:
                 report.violations.setdefault(symbol.qualified_name, []).extend(issues)
             if warnings:

@@ -227,3 +227,29 @@ def test_procurement_fields_follow_configured_names(repo: LibraryConfig) -> None
     issues, _ = validation.validate_symbol(symbol)
 
     assert issues == ['use "LCSC" instead of "LCSC Part"']
+
+
+def _derived(name: str, extends: str | None) -> validation.Symbol:
+    return validation.Symbol(
+        name=name,
+        path=Path("symbols/Test.kicad_sym"),
+        in_bom=True,
+        exclude_from_sim=None,
+        pin_count=0 if extends else 2,
+        extends=extends,
+        properties={},
+    )
+
+
+def test_a_derived_symbol_must_extend_another_symbol_in_its_library() -> None:
+    symbols = [
+        _derived("C_Base", None),
+        _derived("C_Good", "C_Base"),
+        _derived("C_Self", "C_Self"),
+        _derived("C_Orphan", "C_Gone"),
+    ]
+
+    assert validation.parent_issues(symbols) == {
+        "C_Self": ["extends itself"],
+        "C_Orphan": ['extends "C_Gone", which is not in this library'],
+    }
