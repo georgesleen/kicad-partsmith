@@ -125,6 +125,41 @@ def marker_shape(pads: list[Pad], kind: Pin1Marker) -> list[Point]:
     return candidates[0]
 
 
+def pin_one_markers(footprint: Footprint) -> list[Marker]:
+    """Return the silkscreen markers that count as pin-1 markers.
+
+    Filled triangles and dots always count; a hollow triangle counts only when it points
+    at pad 1, so connector artwork stays out.
+    """
+    pads = footprint.pads()
+    first = pin_one(pads)
+    return [
+        marker
+        for marker in footprint.markers()
+        if marker.filled
+        or marker.kind is Pin1Marker.DOT
+        or (first is not None and marked_pad(pads, marker) == first)
+    ]
+
+
+def marked_pad(pads: list[Pad], marker: Marker) -> Pad | None:
+    """Return the pad that ``marker`` marks.
+
+    An arrow marks the first pad its tip points at; a dot, or an arrow that points at
+    no pad, marks the nearest pad.
+    """
+    if len(marker.corners) == 3:
+        tip, direction = _arrow_axis(marker.corners)
+        hits = [
+            (distance, index)
+            for index, pad in enumerate(pads)
+            if (distance := _ray_distance(tip, direction, pad.box)) is not None
+        ]
+        if hits:
+            return pads[min(hits)[1]]
+    return min(pads, key=lambda pad: pad.box.distance_to(marker.box.center), default=None)
+
+
 def check_footprint(footprint: Footprint, style: FootprintStyle) -> list[str]:
     """Return the ways ``footprint`` breaks ``style``."""
     problems: list[str] = []
@@ -259,41 +294,6 @@ def _render(path: Path, output: Path) -> int:
         shutil.copy(png, output)
     print(f"wrote {output}")
     return 0
-
-
-def pin_one_markers(footprint: Footprint) -> list[Marker]:
-    """Return the silkscreen markers that count as pin-1 markers.
-
-    Filled triangles and dots always count; a hollow triangle counts only when it points
-    at pad 1, so connector artwork stays out.
-    """
-    pads = footprint.pads()
-    first = pin_one(pads)
-    return [
-        marker
-        for marker in footprint.markers()
-        if marker.filled
-        or marker.kind is Pin1Marker.DOT
-        or (first is not None and marked_pad(pads, marker) == first)
-    ]
-
-
-def marked_pad(pads: list[Pad], marker: Marker) -> Pad | None:
-    """Return the pad that ``marker`` marks.
-
-    An arrow marks the first pad its tip points at; a dot, or an arrow that points at
-    no pad, marks the nearest pad.
-    """
-    if len(marker.corners) == 3:
-        tip, direction = _arrow_axis(marker.corners)
-        hits = [
-            (distance, index)
-            for index, pad in enumerate(pads)
-            if (distance := _ray_distance(tip, direction, pad.box)) is not None
-        ]
-        if hits:
-            return pads[min(hits)[1]]
-    return min(pads, key=lambda pad: pad.box.distance_to(marker.box.center), default=None)
 
 
 def _arrow_axis(corners: tuple[Point, ...]) -> tuple[Point, Point]:
