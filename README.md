@@ -50,10 +50,56 @@ Libraries get names such as `ACME_Connectors`. The KiCad path variables are
 | `partsmith validate` | Check the symbol fields |
 | `partsmith setup` | Register the libraries and path variables in KiCad |
 | `partsmith libraries-md` | Regenerate `LIBRARIES.md`, the symbol index |
+| `partsmith sym` | Build a symbol from a TOML spec, then show, check, or render it |
 
 `partsmith <command> --help` lists the options of a command. `partsmith`
 reads `partsmith.toml` from the current directory or the nearest directory
 above it.
+
+## Symbol specs
+
+`partsmith sym apply SPEC.toml` builds a symbol from a template and a short
+TOML spec. It writes the symbol into the library the spec names, then checks
+it. Reference pins by name, or by number with a `#` prefix. A name shared by
+several pins (such as `IOVDD`) matches them in pin-number order.
+
+```toml
+symbol = "GS_MCU:RP2354B"              # the symbol to write
+template = "MCU_RaspberryPi:RP2354A"   # copied first; repo or KiCad stock library
+
+[fields]
+Value = "RP2354B"                      # Reference and Value show; others hide
+"LCSC ID" = "C39843328"
+Description = { value = "RP2350 MCU", hidden = true }
+
+[pins]
+table = [["1", "IOVDD", "power_in"], ["2", "GPIO0", "bidirectional"]]  # replaces the template pins
+rename = { "#59" = "ADC_AVDD" }
+type = { RUN = "input" }
+alternates = { GPIO0 = ["SPI0_RX:input", "UART0_TX:output"] }
+
+[layout]
+width = 50.8          # mm; height is optional
+left = ["RUN", "", "SWCLK", "SWDIO"]   # top to bottom; "" leaves a gap
+top = ["IOVDD", "IOVDD"]               # left to right
+bottom = [["GND", "EP"]]               # a nested list stacks pins; all but the first hide
+align = { left = "top" }               # top/center/bottom, or left/center/right; default center
+
+[[graphics.circle]]
+center = [0, 0]
+radius = 0.3
+```
+
+The layout centers the body on the origin and puts every pin end on the
+2.54 mm grid, so width and height must be multiples of 5.08 mm. Reference
+and Value go above the body. Every pin must be placed, and a side must fit
+along the body. A symbol that already
+exists is rebuilt only with `--replace`.
+
+`partsmith sym check LIBRARY:SYMBOL` reports pins without pads, pads without
+pins, pin ends off the grid, overlapping visible pins, and an off-center
+body. `partsmith sym show` lists fields and pins, and `partsmith sym render
+-o FILE.png` draws the symbol.
 
 ## Configuration
 
