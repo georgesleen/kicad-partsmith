@@ -6,7 +6,6 @@ import argparse
 import fnmatch
 import math
 import shutil
-import subprocess
 import sys
 import tempfile
 from dataclasses import dataclass
@@ -15,6 +14,7 @@ from pathlib import Path
 from . import preview
 from .config import FootprintStyle, get_config
 from .footprint_model import Box, Marker, Pad, Pin1Marker, TextRole
+from .kicad_cli import resave_footprint
 from .kicad_files import (
     COURTYARD,
     FABRICATION,
@@ -164,26 +164,6 @@ def fix_footprint(footprint: Footprint, style: FootprintStyle) -> list[str]:
     if style.pin1_marker is not None and _marker_problems(footprint, style.pin1_marker):
         changes.append(_fix_marker(footprint, style.pin1_marker))
     return changes
-
-
-def resave_footprint(path: Path) -> None:
-    """Rewrite the footprint at ``path`` as KiCad saves it, upgrading a legacy file.
-
-    # Raises
-    subprocess.CalledProcessError if kicad-cli fails; FileNotFoundError without kicad-cli.
-    """
-    with tempfile.TemporaryDirectory() as scratch:
-        source = Path(scratch) / "source.pretty"
-        output = Path(scratch) / "output.pretty"
-        source.mkdir()
-        shutil.copy(path, source / path.name)
-        subprocess.run(
-            ["kicad-cli", "fp", "upgrade", "--force", "-o", str(output), str(source)],
-            check=True,
-            capture_output=True,
-        )
-        (upgraded,) = output.glob("*.kicad_mod")
-        shutil.copy(upgraded, path)
 
 
 def footprint_files(paths: list[Path], style: FootprintStyle) -> list[Path]:

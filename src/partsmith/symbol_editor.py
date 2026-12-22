@@ -10,6 +10,7 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
+from .kicad_cli import resave_symbol_library
 from .kicad_files import LegacyFootprintError, SymbolLibrary, footprint_pad_numbers
 from .libraries import footprint_library_path, symbol_library_path
 from .preview import render_symbol_png
@@ -189,6 +190,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "apply":
             spec = load_spec(args.spec)
             library = apply_spec(spec, args.replace)
+            resave_symbol_library(library.path)
             _warn(library)
             print(f"wrote {spec.symbol} to {library.path}")
             problems = check_symbol(library, spec.symbol.symbol)

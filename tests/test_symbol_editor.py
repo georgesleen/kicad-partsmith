@@ -123,6 +123,7 @@ def test_describe_lists_fields_and_pins(library_repo: LibraryConfig) -> None:
     assert "hidden" in text
 
 
+@pytest.mark.skipif(shutil.which("kicad-cli") is None, reason="needs kicad-cli")
 def test_cli_apply_and_show(
     library_repo: LibraryConfig, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
