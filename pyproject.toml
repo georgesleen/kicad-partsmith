@@ -7,6 +7,7 @@ license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 requires-python = ">=3.13"
 dependencies = [
+    "askiff",
     "easyeda2kicad>=1.0.1",
     "prompt-toolkit>=3.0.52",
 ]
@@ -33,6 +34,13 @@ per-file-ignores = { "tests/*" = ["E501"] }
 
 [tool.mypy]
 strict = true
+
+[[tool.mypy.overrides]]
+module = ["askiff", "askiff.*"]
+follow_untyped_imports = true
+
+[tool.uv.sources]
+askiff = { git = "https://github.com/georgesleen/askiff", rev = "45aa532cb9be8a9d8e131a957967d57bffac723b" }
 
 [dependency-groups]
 dev = [

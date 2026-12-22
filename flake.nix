@@ -34,6 +34,22 @@
               hash = "sha256-taRgZQxd0K81pwZY9DP2M1X9vfLCueO8QRvBHqmNBu0=";
             };
           };
+          askiff = python.buildPythonPackage {
+            pname = "askiff";
+            version = "0.0.0";
+            pyproject = true;
+            src = pkgs.fetchFromGitHub {
+              owner = "georgesleen";
+              repo = "askiff";
+              rev = "45aa532cb9be8a9d8e131a957967d57bffac723b";
+              hash = "sha256-kgavdJ7YuuGkdKKuKgRaN7kZ/9UmEqEsEyIDCctNR1U=";
+            };
+            env.SETUPTOOLS_SCM_PRETEND_VERSION = "0.0.0";
+            build-system = [
+              python.setuptools
+              python.setuptools-scm
+            ];
+          };
         in
         {
           default = python.buildPythonApplication {
@@ -43,6 +59,7 @@
             src = ./.;
             build-system = [ python.hatchling ];
             dependencies = [
+              askiff
               easyeda2kicad
               python.prompt-toolkit
             ];

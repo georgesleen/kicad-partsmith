@@ -1,10 +1,15 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.13"
 resolution-markers = [
     "python_full_version >= '3.15'",
     "python_full_version < '3.15'",
 ]
+
+[[package]]
+name = "askiff"
+version = "0.0.0"
+source = { git = "https://github.com/georgesleen/askiff?rev=45aa532cb9be8a9d8e131a957967d57bffac723b#45aa532cb9be8a9d8e131a957967d57bffac723b" }
 
 [[package]]
 name = "ast-serialize"
@@ -147,6 +152,7 @@ name = "kicad-partsmith"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "askiff" },
     { name = "easyeda2kicad" },
     { name = "prompt-toolkit" },
 ]
@@ -161,6 +167,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "askiff", git = "https://github.com/georgesleen/askiff?rev=45aa532cb9be8a9d8e131a957967d57bffac723b" },
     { name = "easyeda2kicad", specifier = ">=1.0.1" },
     { name = "prompt-toolkit", specifier = ">=3.0.52" },
 ]
