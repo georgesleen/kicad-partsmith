@@ -297,15 +297,15 @@ def find_symbol_property_insert_index(lines: list[str]) -> int:
 
 
 def build_property_block(name: str, value: str, hidden: bool) -> str:
-    hide_line = "\n\t\t\t\t(hide yes)" if hidden else ""
+    hide_line = "\t\t\t(hide yes)\n" if hidden else ""
     return (
         f'\t\t(property "{escape_kicad_string(name)}" "{escape_kicad_string(value)}"\n'
         "\t\t\t(at 0 0 0)\n"
+        f"{hide_line}"
         "\t\t\t(effects\n"
         "\t\t\t\t(font\n"
         f"\t\t\t\t\t(size {PROPERTY_FONT_SIZE} {PROPERTY_FONT_SIZE})\n"
-        "\t\t\t\t)"
-        f"{hide_line}\n"
+        "\t\t\t\t)\n"
         "\t\t\t)\n"
         "\t\t)\n"
     )
