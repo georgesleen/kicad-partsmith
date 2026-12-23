@@ -46,7 +46,7 @@ Libraries get names such as `ACME_Connectors`. The KiCad path variables are
 | `partsmith` | Open the interactive menu |
 | `partsmith init` | Create a new, empty library |
 | `partsmith import` | Import a part from LCSC |
-| `partsmith passive` | Add a derived resistor or capacitor symbol |
+| `partsmith passive` | Add a resistor or capacitor symbol, and start its library if the package is new |
 | `partsmith validate` | Check the symbol fields |
 | `partsmith setup` | Register the libraries and path variables in KiCad |
 | `partsmith libraries-md` | Regenerate `LIBRARIES.md`, the symbol index |

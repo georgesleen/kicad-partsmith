@@ -10,16 +10,26 @@ from pathlib import Path
 
 from .config import PassiveTypeConfig, get_config
 from .errors import ImportErrorWithExitCode
+from .footprint_style import fix_footprint_file
 from .interaction import prompt_text, prompt_yes_no
 from .lcsc_api import LCSCPart, fetch_part
-from .libraries import list_symbol_libraries, symbol_library_path
+from .libraries import (
+    footprint_library_path,
+    list_symbol_libraries,
+    symbol_library_files,
+    symbol_library_path,
+)
 from .paths import escape_kicad_string
 from .selectors import SelectionOption, select_one
+from .stock import discover_stock_paths, parse_footprint_reference, require_stock_footprint_dir
 from .symbols import (
     SymbolBlock,
+    get_first_property_value,
     parse_symbol_properties,
     parse_top_level_symbols,
+    rename_symbol,
     render_symbol_library_update,
+    set_property_value,
     tag_description_jlcpcb,
     upsert_property,
     validate_symbol_library_text,
@@ -143,6 +153,98 @@ def find_base_symbol(library_path: Path) -> SymbolBlock:
 
 
 # ---------------------------------------------------------------------------
+# New package library
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class NewLibrary:
+    """A library to create for a package, from the same part type in another package.
+
+    ``stock_footprint`` is the KiCad file to copy into the footprint library, or
+    None if the footprint library already has the footprint.
+    """
+
+    header: str
+    template: SymbolBlock
+    template_library: str
+    footprint: str
+    stock_footprint: Path | None
+
+
+def _metric_footprint(directory: Path, name_start: str) -> Path | None:
+    return next(iter(sorted(directory.glob(f"{name_start}_*Metric.kicad_mod"))), None)
+
+
+def plan_new_library(parent_category: str, package: str) -> NewLibrary | None:
+    """Plan a library for ``package``, or return None if no other package can start it.
+
+    A package can start it if its base symbol uses a footprint named like
+    ``R_0402_1005Metric`` from this repo.
+
+    Raises:
+        ImportErrorWithExitCode: if neither this repo nor KiCad has a footprint for ``package``.
+    """
+    prefix = _passive_types()[parent_category].prefix
+    library_pattern = re.compile(
+        re.escape(determine_library_name(parent_category, "@")).replace("@", r"(\w+)")
+    )
+    for path in symbol_library_files():
+        library_match = library_pattern.fullmatch(path.stem)
+        if library_match is None:
+            continue
+        text = path.read_text(encoding="utf-8")
+        symbols = parse_top_level_symbols(text)
+        template = next((block for block in symbols if "(extends " not in block.text), None)
+        if template is None:
+            continue
+        properties = parse_symbol_properties(template.text)
+        reference = parse_footprint_reference(get_first_property_value(properties, "Footprint"))
+        if reference is None:
+            continue
+        footprint_library, footprint_name = reference
+        directory = footprint_library_path(footprint_library)
+        name_start = re.escape(f"{prefix}_{library_match.group(1)}")
+        if not directory.is_dir() or not re.fullmatch(rf"{name_start}_\d+Metric", footprint_name):
+            continue
+        stock_footprint = None
+        found = _metric_footprint(directory, f"{prefix}_{package}")
+        if found is None:
+            stock_root = require_stock_footprint_dir(discover_stock_paths())
+            stock_footprint = found = next(
+                filter(
+                    None,
+                    (
+                        _metric_footprint(library, f"{prefix}_{package}")
+                        for library in sorted(stock_root.glob("*.pretty"))
+                    ),
+                ),
+                None,
+            )
+        if found is None:
+            raise ImportErrorWithExitCode(
+                f"no {prefix}_{package} footprint in {footprint_library} or in KiCad", exit_code=1
+            )
+        return NewLibrary(
+            header="".join(text.splitlines(keepends=True)[: symbols[0].start]),
+            template=template,
+            template_library=path.stem,
+            footprint=f"{footprint_library}:{found.stem}",
+            stock_footprint=stock_footprint,
+        )
+    return None
+
+
+def build_first_symbol(new: NewLibrary, name: str, prefix: str, package: str) -> SymbolBlock:
+    """Return the template symbol as ``name``, with the footprint of ``package``."""
+    text = rename_symbol(new.template.text, new.template.name, name)
+    text = set_property_value(text, "Footprint", new.footprint)
+    if any(prop.name == "ki_fp_filters" for prop in parse_symbol_properties(text)):
+        text = set_property_value(text, "ki_fp_filters", f"{prefix}_{package}_*")
+    return SymbolBlock(name=name, start=0, end=0, text=text)
+
+
+# ---------------------------------------------------------------------------
 # Interactive field prompt (show default, let user override)
 # ---------------------------------------------------------------------------
 
@@ -261,6 +363,7 @@ class PassivePlan:
     mpn: str
     package: str
     spice_warning_override: str
+    new_library: NewLibrary | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -298,7 +401,11 @@ def build_passive_plan(
     library_name = determine_library_name(part.parent_category, part.package)
     library_path = symbol_library_path(library_name)
 
-    if not library_path.exists() and interactive:
+    new_library = (
+        None if library_path.exists() else plan_new_library(part.parent_category, part.package)
+    )
+
+    if not library_path.exists() and new_library is None and interactive:
         existing = list_symbol_libraries()
         options = [SelectionOption(lib, lib) for lib in existing]
         selected = select_one(
@@ -308,14 +415,14 @@ def build_passive_plan(
         library_name = selected.value
         library_path = symbol_library_path(library_name)
 
-    if not library_path.exists():
+    if not library_path.exists() and new_library is None:
         raise ImportErrorWithExitCode(
-            f"library {library_name} does not exist — create it with "
-            "'partsmith import' to establish a base symbol first",
+            f"library {library_name} does not exist, and no other package of this part type "
+            "can start it; create it with 'partsmith import'",
             exit_code=1,
         )
 
-    base_symbol = find_base_symbol(library_path)
+    base_symbol = new_library.template if new_library else find_base_symbol(library_path)
     symbol_name = build_symbol_name(part.parent_category, part.package, value)
     description = build_description(part, value)
     mpn = part.mpn.replace("/", "_")
@@ -343,6 +450,9 @@ def build_passive_plan(
         package = part.package
         spice_warning_override = ""
 
+    if new_library:
+        base_symbol = build_first_symbol(new_library, symbol_name, type_info.prefix, part.package)
+
     return PassivePlan(
         lcsc_id=lcsc_id,
         part=part,
@@ -357,6 +467,7 @@ def build_passive_plan(
         mpn=mpn,
         package=package,
         spice_warning_override=spice_warning_override,
+        new_library=new_library,
     )
 
 
@@ -393,17 +504,26 @@ def apply_passive_plan(plan: PassivePlan, *, overwrite: bool = False) -> None:
             new_name=plan.symbol_name,
             overrides=overrides,
         )
-    rendered = render_symbol_library_update(
-        symbol_library_path=plan.library_path,
-        symbol_name=plan.symbol_name,
-        symbol_block=symbol_block,
-        overwrite=overwrite,
-    )
+    if plan.new_library:
+        rendered = f"{plan.new_library.header}{symbol_block.rstrip()}\n)\n"
+    else:
+        rendered = render_symbol_library_update(
+            symbol_library_path=plan.library_path,
+            symbol_name=plan.symbol_name,
+            symbol_block=symbol_block,
+            overwrite=overwrite,
+        )
     validate_symbol_library_text(
         symbol_target=plan.library_path,
         content=rendered,
         verbose=False,
     )
+    if plan.new_library and plan.new_library.stock_footprint:
+        source = plan.new_library.stock_footprint
+        library, _ = plan.new_library.footprint.split(":", 1)
+        target = footprint_library_path(library) / source.name
+        target.write_bytes(source.read_bytes())
+        fix_footprint_file(target, get_config().footprint_style)
     plan.library_path.write_text(rendered, encoding="utf-8")
 
 
@@ -484,11 +604,20 @@ def run_passive_creator(argv: list[str] | None = None) -> int:
             # --- summary ---
             print()
             print("Import summary:")
-            if plan.symbol_name == plan.base_symbol.name:
+            if plan.new_library:
+                print(f"  Symbol:       {plan.symbol_name} (first symbol)")
+            elif plan.symbol_name == plan.base_symbol.name:
                 print(f"  Symbol:       {plan.symbol_name} (updates base symbol)")
             else:
                 print(f"  Symbol:       {plan.symbol_name} (extends {plan.base_symbol.name})")
-            print(f"  Library:      {plan.library_name}")
+            if plan.new_library:
+                print(
+                    f"  Library:      {plan.library_name} "
+                    f"(new, from {plan.new_library.template_library})"
+                )
+                print(f"  Footprint:    {plan.new_library.footprint}")
+            else:
+                print(f"  Library:      {plan.library_name}")
             print(f"  Value:        {plan.value}")
             print(f"  Manufacturer: {plan.manufacturer}")
             print(f"  MPN:          {plan.mpn}")
@@ -530,6 +659,8 @@ def run_passive_creator(argv: list[str] | None = None) -> int:
             try:
                 apply_passive_plan(plan, overwrite=args.overwrite)
                 print(f"Added {plan.symbol_name} to {plan.library_name}.")
+                if plan.new_library:
+                    print("Run 'partsmith setup' to register the new library in KiCad.")
             except ImportErrorWithExitCode as err:
                 print(f"Error: {err}", file=sys.stderr)
                 if not interactive:

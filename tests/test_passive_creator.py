@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from partsmith.config import LibraryConfig
 from partsmith.lcsc_api import LCSCPart
 from partsmith.passive_creator import (
     build_derived_symbol_block,
@@ -17,7 +18,7 @@ from partsmith.passive_creator import (
     run_passive_creator,
     update_base_symbol_block,
 )
-from partsmith.symbols import SymbolBlock
+from partsmith.symbols import SymbolBlock, parse_symbol_properties, parse_top_level_symbols
 
 # ---------------------------------------------------------------------------
 # Value normalisation
@@ -339,3 +340,102 @@ def test_basic_only_rejects_extended_and_out_of_stock(
     assert rc == 1
     assert "OUT OF STOCK" in captured.out
     assert "rejected by --basic-only" in captured.err
+
+
+# ---------------------------------------------------------------------------
+# First symbol of a new package
+# ---------------------------------------------------------------------------
+
+SIBLING_LIBRARY = """(kicad_symbol_lib
+	(version 20251024)
+	(generator "kicad_symbol_editor")
+	(generator_version "10.0")
+	(symbol "R_2512_4.7R"
+		(property "Reference" "R"
+			(at 0 0 0)
+		)
+		(property "Value" "4.7R"
+			(at 0 0 0)
+		)
+		(property "Footprint" "GS_Resistors:R_2512_6332Metric"
+			(at 0 0 0)
+		)
+		(property "Datasheet" "https://example.com/old.pdf"
+			(at 0 0 0)
+		)
+		(property "Description" "4.7R"
+			(at 0 0 0)
+		)
+		(property "ki_fp_filters" "R_2512_*"
+			(at 0 0 0)
+		)
+		(symbol "R_2512_4.7R_0_1"
+			(polyline (pts (xy 0 1) (xy 0 -1)))
+		)
+	)
+	(symbol "R_2512_1mR"
+		(extends "R_2512_4.7R")
+		(property "Reference" "R"
+			(at 0 0 0)
+		)
+	)
+)
+"""
+
+
+@pytest.fixture
+def new_package(
+    repo: LibraryConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> LibraryConfig:
+    """A repo with 2512 resistors only, KiCad's 1206 footprint, and a 1206 resistor on LCSC."""
+    (repo.symbol_path / "GS_Resistor_2512.kicad_sym").write_text(SIBLING_LIBRARY, "utf-8")
+    (repo.footprint_path / "GS_Resistors.pretty").mkdir()
+    stock = tmp_path / "stock" / "Resistor_SMD.pretty"
+    stock.mkdir(parents=True)
+    (stock / "R_1206_3216Metric.kicad_mod").write_text("(footprint stock)", "utf-8")
+    monkeypatch.setenv("KICAD10_FOOTPRINT_DIR", str(stock.parent))
+    monkeypatch.setattr("partsmith.passive_creator.fix_footprint_file", lambda _path, _style: [])
+    part = _make_part(lcsc_id="C17928", package="1206", attributes={"Resistance": "1Ω"})
+    monkeypatch.setattr("partsmith.passive_creator.fetch_part", lambda _cid: part)
+    return repo
+
+
+def test_new_package_starts_from_another_package(new_package: LibraryConfig) -> None:
+    assert run_passive_creator(["--non-interactive", "C17928"]) == 0
+
+    text = (new_package.symbol_path / "GS_Resistor_1206.kicad_sym").read_text("utf-8")
+    (symbol,) = parse_top_level_symbols(text)
+    values = {prop.name: prop.value for prop in parse_symbol_properties(symbol.text)}
+    assert symbol.name == "R_1206_1R"
+    assert values["Value"] == "1R"
+    assert values["Footprint"] == "GS_Resistors:R_1206_3216Metric"
+    assert values["ki_fp_filters"] == "R_1206_*"
+    assert '(symbol "R_1206_1R_0_1"' in text
+    assert "2512" not in text
+    assert "(version 20251024)" in text
+    footprint = new_package.footprint_path / "GS_Resistors.pretty/R_1206_3216Metric.kicad_mod"
+    assert footprint.read_text("utf-8") == "(footprint stock)"
+
+
+def test_new_package_keeps_an_existing_footprint(new_package: LibraryConfig) -> None:
+    footprint = new_package.footprint_path / "GS_Resistors.pretty/R_1206_3216Metric.kicad_mod"
+    footprint.write_text("(footprint mine)", "utf-8")
+    assert run_passive_creator(["--non-interactive", "C17928"]) == 0
+    assert footprint.read_text("utf-8") == "(footprint mine)"
+
+
+def test_new_package_without_a_footprint_changes_nothing(
+    new_package: LibraryConfig, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "stock/Resistor_SMD.pretty/R_1206_3216Metric.kicad_mod").unlink()
+    assert run_passive_creator(["--non-interactive", "C17928"]) == 1
+    assert "no R_1206 footprint" in capsys.readouterr().err
+    assert not (new_package.symbol_path / "GS_Resistor_1206.kicad_sym").exists()
+
+
+def test_new_package_needs_another_package_of_the_part_type(
+    new_package: LibraryConfig, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (new_package.symbol_path / "GS_Resistor_2512.kicad_sym").unlink()
+    assert run_passive_creator(["--non-interactive", "C17928"]) == 1
+    assert "does not exist" in capsys.readouterr().err

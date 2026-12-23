@@ -250,7 +250,7 @@ def main(argv: list[str] | None = None) -> int:
     failed = 0
     for path in files:
         if args.command == "fix":
-            lines = _fix_file(path, style)
+            lines = fix_footprint_file(path, style)
         else:
             lines = _check_file(path, style)
             failed += bool(lines)
@@ -271,7 +271,8 @@ def _check_file(path: Path, style: FootprintStyle) -> list[str]:
     )
 
 
-def _fix_file(path: Path, style: FootprintStyle) -> list[str]:
+def fix_footprint_file(path: Path, style: FootprintStyle) -> list[str]:
+    """Edit the footprint at ``path`` to follow ``style`` and return what changed."""
     changes: list[str] = []
     if is_legacy_footprint(path):
         resave_footprint(path)
